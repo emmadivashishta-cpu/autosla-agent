@@ -16,6 +16,7 @@ const router = Router();
 const createAccountSchema = z.object({
   accountId: z.string().trim().min(2).max(40),
   companyName: z.string().trim().min(2).max(120),
+  contactEmail: z.string().trim().email().optional().or(z.literal('')).default(''),
   tier: z.enum(['STANDARD', 'PRO', 'ENTERPRISE']).default('STANDARD'),
   monthlyFee: z.coerce.number().min(0).max(100000000),
   slaGuaranteePercent: z.coerce.number().min(90).max(99.99).default(99.9),

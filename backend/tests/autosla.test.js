@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { calculateSlaCredit, evaluatePolicyGate } from '../agent/tools.js';
 import { computeGstCreditBreakdown } from '../agent/gstHelper.js';
+import { dispatchWorkflowEmail } from '../services/emailService.js';
 import { planTicketWithGemini, synthesizeReplyWithGemini, deterministicPlan } from '../agent/geminiService.js';
 import { signUserToken, requireAuth, requireRole } from '../middleware/auth.js';
 import { STRICT_EMAIL_REGEX } from '../models/User.js';
@@ -332,4 +333,91 @@ test('deterministicPlan: extracts Settlement-Engine, Dispatch-API, and hyphenate
     deterministicPlan({ claimText: 'Custom Ledger-Worker experienced elevated latency.' }).extractedService,
     'Ledger-Worker'
   );
+});
+
+test('requireRole(manager, admin): allows manager/admin and rejects employee with 403 for /decision', () => {
+  const decisionGate = requireRole('manager', 'admin');
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(payload) {
+      this.body = payload;
+      return this;
+    },
+  });
+
+  let empPassed = false;
+  const empRes = makeRes();
+  decisionGate({ user: { role: 'employee' } }, empRes, () => {
+    empPassed = true;
+  });
+  assert.equal(empPassed, false);
+  assert.equal(empRes.statusCode, 403);
+
+  for (const role of ['manager', 'admin']) {
+    let passed = false;
+    decisionGate({ user: { role } }, makeRes(), () => {
+      passed = true;
+    });
+    assert.equal(passed, true);
+  }
+});
+
+test('dispatchWorkflowEmail: real nodemailer Ethereal dispatch returns SENT with valid messageId', async () => {
+  const escalationResult = await dispatchWorkflowEmail({
+    workflow: {
+      ticketId: 'TKT-TEST-901',
+      accountId: 'ACC-202',
+      status: 'PENDING_APPROVAL',
+      claimText: 'Settlement-Engine had 140 minutes of outage.',
+      aiAssessment: {
+        extractedService: 'Settlement-Engine',
+        calculatedCredit: 50000,
+        escalationReasons: ['ENTERPRISE tier account', 'Calculated credit exceeds ₹10,000 cap'],
+      },
+    },
+    account: {
+      accountId: 'ACC-202',
+      companyName: 'FinVault Payments India Ltd.',
+      tier: 'ENTERPRISE',
+    },
+  });
+
+  assert.equal(escalationResult.status, 'SENT', escalationResult.error);
+  assert.equal(escalationResult.kind, 'MANAGER_ESCALATION_ALERT');
+  assert.equal(escalationResult.recipient, 'emmadivashishta@gmail.com');
+  assert.ok(escalationResult.messageId && escalationResult.messageId.length > 0);
+  assert.ok(escalationResult.previewUrl.startsWith('https://'));
+
+  const customerResult = await dispatchWorkflowEmail({
+    workflow: {
+      ticketId: 'TKT-TEST-902',
+      accountId: 'ACC-101',
+      customerEmail: 'ops@bharatmart.in',
+      status: 'AUTO_APPROVED',
+      ledgerId: 'LDG-2026-10199',
+      approvedCreditAmount: 1500,
+      gstBreakdown: computeGstCreditBreakdown(1500),
+      aiAssessment: {
+        extractedService: 'API-Gateway',
+        calculatedCredit: 1500,
+        draftedCustomerReply: 'Namaste BharatMart team, your ₹1,500.00 SLA credit is approved.',
+      },
+    },
+    account: {
+      accountId: 'ACC-101',
+      companyName: 'BharatMart Retail Pvt. Ltd.',
+      contactEmail: 'ops@bharatmart.in',
+      tier: 'STANDARD',
+    },
+  });
+
+  assert.equal(customerResult.status, 'SENT', customerResult.error);
+  assert.equal(customerResult.kind, 'CUSTOMER_RESOLUTION');
+  assert.equal(customerResult.recipient, 'ops@bharatmart.in');
+  assert.ok(customerResult.messageId && customerResult.messageId.length > 0);
 });

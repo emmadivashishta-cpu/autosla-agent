@@ -23,6 +23,7 @@ export default function TicketSimulator({
   submitting,
 }) {
   const [accountId, setAccountId] = useState('');
+  const [customerEmail, setCustomerEmail] = useState('');
   const [requestedRefundType, setRequestedRefundType] = useState('ACCOUNT_CREDIT');
   const [claimText, setClaimText] = useState('');
   const [activeStepIndex, setActiveStepIndex] = useState(0);
@@ -32,6 +33,7 @@ export default function TicketSimulator({
   const [newAcc, setNewAcc] = useState({
     accountId: '',
     companyName: '',
+    contactEmail: '',
     tier: 'STANDARD',
     monthlyFee: '',
     slaGuaranteePercent: '99.9',
@@ -73,11 +75,16 @@ export default function TicketSimulator({
     [accounts, accountId]
   );
 
+  useEffect(() => {
+    setCustomerEmail(selectedAccount?.contactEmail || '');
+  }, [selectedAccount]);
+
   async function handleSubmitClaim(e) {
     e.preventDefault();
     if (!accountId || claimText.trim().length < 10) return;
     const ok = await onSimulate({
       accountId,
+      customerEmail: customerEmail.trim(),
       requestedRefundType,
       claimText: claimText.trim(),
     });
@@ -93,6 +100,7 @@ export default function TicketSimulator({
       const created = await onCreateAccount({
         accountId: newAcc.accountId.trim(),
         companyName: newAcc.companyName.trim(),
+        contactEmail: newAcc.contactEmail.trim(),
         tier: newAcc.tier,
         monthlyFee: Number(newAcc.monthlyFee || 0),
         slaGuaranteePercent: Number(newAcc.slaGuaranteePercent || 99.9),
@@ -103,6 +111,7 @@ export default function TicketSimulator({
         setNewAcc({
           accountId: '',
           companyName: '',
+          contactEmail: '',
           tier: 'STANDARD',
           monthlyFee: '',
           slaGuaranteePercent: '99.9',
@@ -213,7 +222,7 @@ export default function TicketSimulator({
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
             <input
               type="text"
               required
@@ -228,6 +237,13 @@ export default function TicketSimulator({
               placeholder="Company Name"
               value={newAcc.companyName}
               onChange={(e) => setNewAcc((p) => ({ ...p, companyName: e.target.value }))}
+              className="rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+            />
+            <input
+              type="email"
+              placeholder="Billing Contact Email"
+              value={newAcc.contactEmail}
+              onChange={(e) => setNewAcc((p) => ({ ...p, contactEmail: e.target.value }))}
               className="rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
             />
             <select
@@ -405,27 +421,21 @@ export default function TicketSimulator({
               </select>
             </div>
 
-            <div className="md:col-span-4 flex items-end">
-              <button
-                type="submit"
-                disabled={submitting || claimText.trim().length < 10}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-sm px-4 py-2 transition disabled:opacity-60 cursor-pointer"
-              >
-                {submitting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Processing Claim...
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-4 h-4" />
-                    Submit &amp; Analyze Claim
-                  </>
-                )}
-              </button>
+            <div className="md:col-span-4">
+              <label className="block text-[11px] font-medium text-slate-400 mb-1">
+                Customer Notification Email
+              </label>
+              <input
+                type="email"
+                placeholder="billing@customer.in"
+                disabled={submitting}
+                value={customerEmail}
+                onChange={(e) => setCustomerEmail(e.target.value)}
+                className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 disabled:opacity-60"
+              />
             </div>
 
-            <div className="md:col-span-12">
+            <div className="md:col-span-9">
               <label className="block text-[11px] font-medium text-slate-400 mb-1">
                 Customer Claim Description
               </label>
@@ -439,6 +449,26 @@ export default function TicketSimulator({
                 onChange={(e) => setClaimText(e.target.value)}
                 className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 disabled:opacity-60"
               />
+            </div>
+
+            <div className="md:col-span-3 flex items-end">
+              <button
+                type="submit"
+                disabled={submitting || claimText.trim().length < 10}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-sm px-4 py-2.5 transition disabled:opacity-60 cursor-pointer"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Processing Claim...
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-4 h-4" />
+                    Submit &amp; Analyze Claim
+                  </>
+                )}
+              </button>
             </div>
           </form>
         </>

@@ -9,7 +9,7 @@
     "dev": "node --watch server.js",
     "seed": "node runSeed.js",
     "test": "node --test tests/*.test.js",
-    "lint": "eslint config middleware models agent routes tests app.js server.js seed.js runSeed.js"
+    "lint": "eslint config middleware models agent routes services tests app.js server.js seed.js runSeed.js"
   },
   "dependencies": {
     "@google/genai": "^1.0.0",
@@ -20,6 +20,7 @@
     "helmet": "^8.1.0",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.9.5",
+    "nodemailer": "^10.6.4",
     "zod": "^3.24.2"
   },
   "devDependencies": {

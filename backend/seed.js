@@ -73,6 +73,7 @@ export async function seedSampleWorkspaceData() {
     {
       accountId: 'ACC-101',
       companyName: 'BharatMart Retail Pvt. Ltd.',
+      contactEmail: 'ops@bharatmart.in',
       tier: 'STANDARD',
       currency: 'INR',
       monthlyFee: 15000,
@@ -83,6 +84,7 @@ export async function seedSampleWorkspaceData() {
     {
       accountId: 'ACC-202',
       companyName: 'FinVault Payments India Ltd.',
+      contactEmail: 'settlements@finvault.in',
       tier: 'ENTERPRISE',
       currency: 'INR',
       monthlyFee: 200000,
@@ -93,6 +95,7 @@ export async function seedSampleWorkspaceData() {
     {
       accountId: 'ACC-303',
       companyName: 'Veloce Logistics Tech',
+      contactEmail: 'support@velocelogistics.in',
       tier: 'PRO',
       currency: 'INR',
       monthlyFee: 45000,

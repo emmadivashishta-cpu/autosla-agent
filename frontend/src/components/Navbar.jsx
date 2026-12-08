@@ -11,13 +11,36 @@ function getInitials(name) {
     .join('');
 }
 
+const WORKSPACE_LABELS = {
+  employee: {
+    title: 'Operations Intake Desk',
+    badgeClass: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+  },
+  manager: {
+    title: 'Approval & Governance Console',
+    badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+  },
+  admin: {
+    title: 'Executive & System Control',
+    badgeClass: 'bg-purple-500/15 text-purple-300 border-purple-500/30',
+  },
+};
+
 export default function Navbar({ onOpenTeam }) {
   const { user, isAdmin, logout } = useAuth();
+  const roleMeta = WORKSPACE_LABELS[user?.role] || WORKSPACE_LABELS.employee;
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-        <BrandLogo size="md" showSubtitle />
+        <div className="flex items-center gap-3">
+          <BrandLogo size="md" showSubtitle />
+          <span
+            className={`hidden md:inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${roleMeta.badgeClass}`}
+          >
+            {roleMeta.title}
+          </span>
+        </div>
 
         <div className="flex items-center gap-3">
           {isAdmin && onOpenTeam && (

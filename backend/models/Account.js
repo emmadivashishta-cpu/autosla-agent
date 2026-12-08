@@ -4,6 +4,7 @@ const accountSchema = new mongoose.Schema(
   {
     accountId: { type: String, required: true, unique: true, trim: true, index: true },
     companyName: { type: String, required: true, trim: true },
+    contactEmail: { type: String, trim: true, lowercase: true, default: '' },
     tier: {
       type: String,
       enum: ['STANDARD', 'PRO', 'ENTERPRISE'],

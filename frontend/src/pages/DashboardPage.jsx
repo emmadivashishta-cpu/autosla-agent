@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { Database, SlidersHorizontal, ClockAlert } from 'lucide-react';
 import apiClient from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import Navbar from '../components/Navbar.jsx';
@@ -12,6 +13,8 @@ import TeamManagementModal from '../components/TeamManagementModal.jsx';
 
 export default function DashboardPage() {
   const { user, canApprove, isAdmin } = useAuth();
+  const isEmployee = user?.role === 'employee';
+  const isManager = user?.role === 'manager';
 
   const [workflows, setWorkflows] = useState([]);
   const [metrics, setMetrics] = useState(null);
@@ -23,13 +26,21 @@ export default function DashboardPage() {
   const [submitting, setSubmitting] = useState(false);
   const [sampleBusy, setSampleBusy] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
+  const [emailSending, setEmailSending] = useState(false);
 
-  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState(() =>
+    user?.role === 'manager' ? 'PENDING_APPROVAL' : 'ALL'
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedWorkflow, setSelectedWorkflow] = useState(null);
   const [teamModalOpen, setTeamModalOpen] = useState(false);
+  const [showAdminSimulator, setShowAdminSimulator] = useState(false);
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
+
+  useEffect(() => {
+    setStatusFilter(user?.role === 'manager' ? 'PENDING_APPROVAL' : 'ALL');
+  }, [user?.role]);
 
   const showToast = useCallback((type, message) => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -43,7 +54,7 @@ export default function DashboardPage() {
 
   const loadDashboard = useCallback(async () => {
     try {
-      const results = await Promise.allSettled([
+      const requests = [
         apiClient.get('/workflows', {
           params: {
             status: statusFilter,
@@ -52,8 +63,12 @@ export default function DashboardPage() {
         }),
         apiClient.get('/metrics'),
         apiClient.get('/accounts'),
-        apiClient.get('/ledger'),
-      ]);
+      ];
+      if (canApprove) {
+        requests.push(apiClient.get('/ledger'));
+      }
+
+      const results = await Promise.allSettled(requests);
 
       const [wfSettled, metricsSettled, accountsSettled, ledgerSettled] = results;
       const errors = [];
@@ -78,10 +93,14 @@ export default function DashboardPage() {
         errors.push(accountsSettled.reason?.response?.data?.error || 'Failed to load accounts.');
       }
 
-      if (ledgerSettled.status === 'fulfilled') {
-        setLedgerEntries(ledgerSettled.value.data.ledgerEntries || []);
+      if (canApprove && ledgerSettled) {
+        if (ledgerSettled.status === 'fulfilled') {
+          setLedgerEntries(ledgerSettled.value.data.ledgerEntries || []);
+        } else {
+          errors.push(ledgerSettled.reason?.response?.data?.error || 'Failed to load credit ledger.');
+        }
       } else {
-        errors.push(ledgerSettled.reason?.response?.data?.error || 'Failed to load credit ledger.');
+        setLedgerEntries([]);
       }
 
       if (errors.length > 0) {
@@ -90,7 +109,7 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, searchQuery, showToast]);
+  }, [statusFilter, searchQuery, canApprove, showToast]);
 
   useEffect(() => {
     loadDashboard();
@@ -191,6 +210,30 @@ export default function DashboardPage() {
     }
   }
 
+  async function handleResendEmail(workflowId, recipient) {
+    setEmailSending(true);
+    try {
+      const res = await apiClient.post(`/workflows/${workflowId}/resend-email`, {
+        recipient: recipient || '',
+      });
+      const updated = res.data.workflow;
+      setSelectedWorkflow(updated);
+      setWorkflows((prev) => prev.map((w) => (w._id === updated._id ? updated : w)));
+      const delivery = updated.emailDelivery;
+      if (delivery?.status === 'SENT') {
+        showToast('success', `Email dispatched to ${delivery.recipient} (${delivery.transport}).`);
+      } else {
+        showToast('error', delivery?.error || 'Email delivery failed.');
+      }
+    } catch (err) {
+      showToast('error', err.response?.data?.error || 'Failed to dispatch email.');
+    } finally {
+      setEmailSending(false);
+    }
+  }
+
+  const showSimulatorForRole = isEmployee || (isAdmin && (showAdminSimulator || accounts.length === 0));
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <Navbar onOpenTeam={() => setTeamModalOpen(true)} />
@@ -208,23 +251,81 @@ export default function DashboardPage() {
           </div>
         )}
 
-        <KpiCards metrics={metrics} loading={loading} />
+        {isManager && (metrics?.pendingApprovalCount ?? 0) > 0 && (
+          <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs text-amber-200">
+              <ClockAlert className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>
+                <strong>Needs Your Review:</strong> {metrics.pendingApprovalCount} escalated claim
+                {metrics.pendingApprovalCount > 1 ? 's are' : ' is'} awaiting Manager sign-off and GST
+                credit issuance.
+              </span>
+            </div>
+            {statusFilter !== 'PENDING_APPROVAL' && (
+              <button
+                type="button"
+                onClick={() => setStatusFilter('PENDING_APPROVAL')}
+                className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 border border-amber-400/40 text-xs font-semibold cursor-pointer self-start sm:self-auto"
+              >
+                Filter Pending Queue
+              </button>
+            )}
+          </div>
+        )}
 
-        <TicketSimulator
-          accounts={accounts}
-          isAdmin={isAdmin}
-          onLoadSampleData={handleLoadSampleData}
-          sampleBusy={sampleBusy}
-          onSimulate={handleSimulateTicket}
-          onCreateAccount={handleCreateAccount}
-          onCreateTelemetry={handleCreateTelemetry}
-          submitting={submitting}
+        {isAdmin && (
+          <div className="rounded-xl bg-slate-900/70 border border-slate-800 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs text-slate-300">
+              <strong className="text-white">Admin Control Bar:</strong> Full governance access plus
+              quick demo tools for seeding Indian B2B accounts or toggling the intake simulator.
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={sampleBusy}
+                onClick={handleLoadSampleData}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 text-xs font-medium transition disabled:opacity-50 cursor-pointer"
+              >
+                <Database className="w-3.5 h-3.5 text-emerald-400" />
+                {sampleBusy ? 'Loading Sample Data...' : 'Load Sample Data'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAdminSimulator((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-200 text-xs font-medium transition cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-400" />
+                {showSimulatorForRole ? 'Hide Demo Claim Simulator' : 'Open Demo Claim Simulator'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        <KpiCards
+          metrics={metrics}
+          loading={loading}
+          userRole={user?.role}
+          telemetryCount={telemetryLogs.length}
         />
+
+        {showSimulatorForRole && (
+          <TicketSimulator
+            accounts={accounts}
+            isAdmin={isAdmin}
+            onLoadSampleData={isAdmin ? handleLoadSampleData : undefined}
+            sampleBusy={sampleBusy}
+            onSimulate={handleSimulateTicket}
+            onCreateAccount={handleCreateAccount}
+            onCreateTelemetry={handleCreateTelemetry}
+            submitting={submitting}
+          />
+        )}
 
         <WorkflowTable
           workflows={workflows}
           loading={loading}
           pendingCount={metrics?.pendingApprovalCount ?? 0}
+          userRole={user?.role}
           statusFilter={statusFilter}
           onStatusFilterChange={setStatusFilter}
           searchQuery={searchQuery}
@@ -233,14 +334,18 @@ export default function DashboardPage() {
           onSelectWorkflow={setSelectedWorkflow}
         />
 
-        <CreditLedgerTable ledgerEntries={ledgerEntries} loading={loading} />
+        {canApprove && (
+          <>
+            <CreditLedgerTable ledgerEntries={ledgerEntries} loading={loading} />
 
-        <AnalyticsAndTelemetryPanel
-          telemetryLogs={telemetryLogs}
-          accounts={accounts}
-          analytics={analytics}
-          loading={loading}
-        />
+            <AnalyticsAndTelemetryPanel
+              telemetryLogs={telemetryLogs}
+              accounts={accounts}
+              analytics={analytics}
+              loading={loading}
+            />
+          </>
+        )}
       </main>
 
       <AgentTraceDrawer
@@ -249,15 +354,19 @@ export default function DashboardPage() {
         userRole={user?.role}
         onClose={() => setSelectedWorkflow(null)}
         onDecision={handleDecision}
+        onResendEmail={canApprove ? handleResendEmail : undefined}
         actionLoading={actionLoading}
+        emailSending={emailSending}
       />
 
-      <TeamManagementModal
-        open={teamModalOpen}
-        currentUserId={user?.id}
-        onClose={() => setTeamModalOpen(false)}
-        onNotify={showToast}
-      />
+      {isAdmin && (
+        <TeamManagementModal
+          open={teamModalOpen}
+          currentUserId={user?.id}
+          onClose={() => setTeamModalOpen(false)}
+          onNotify={showToast}
+        />
+      )}
     </div>
   );
 }

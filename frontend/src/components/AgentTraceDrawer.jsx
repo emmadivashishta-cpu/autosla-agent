@@ -14,6 +14,9 @@ import {
   ReceiptText,
   Printer,
   Download,
+  Mail,
+  ExternalLink,
+  Send,
 } from 'lucide-react';
 import { StatusBadge, TierBadge, SentimentBadge, PhaseBadge } from './StatusBadge.jsx';
 import { formatINR } from '../utils/currency.js';
@@ -34,7 +37,9 @@ export default function AgentTraceDrawer({
   userRole,
   onClose,
   onDecision,
+  onResendEmail,
   actionLoading,
+  emailSending = false,
 }) {
   const [expandedSteps, setExpandedSteps] = useState({});
   const [reviewNotes, setReviewNotes] = useState('');
@@ -42,6 +47,7 @@ export default function AgentTraceDrawer({
   const [approvedAmount, setApprovedAmount] = useState('');
   const [overrideReason, setOverrideReason] = useState('');
   const [showGstNote, setShowGstNote] = useState(false);
+  const [customRecipient, setCustomRecipient] = useState('');
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -52,6 +58,12 @@ export default function AgentTraceDrawer({
         String(workflow.approvedCreditAmount ?? workflow.aiAssessment?.calculatedCredit ?? 0)
       );
       setOverrideReason(workflow.overrideReason || '');
+      setCustomRecipient(
+        workflow.emailDelivery?.recipient ||
+          workflow.customerEmail ||
+          workflow.account?.contactEmail ||
+          ''
+      );
       setShowGstNote(false);
       setExpandedSteps({});
     }
@@ -100,7 +112,7 @@ export default function AgentTraceDrawer({
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <span className="font-mono text-sm font-bold text-indigo-300">{workflow.ticketId}</span>
-              <StatusBadge status={workflow.status} />
+              <StatusBadge status={workflow.status} employeeView={!canApprove} />
               {workflow.account?.tier && <TierBadge tier={workflow.account.tier} />}
               <SentimentBadge sentiment={ai.sentiment} />
             </div>
@@ -450,6 +462,103 @@ export default function AgentTraceDrawer({
             />
           </div>
 
+          {/* Email Dispatch Status & Preview / Resend */}
+          <div className="rounded-lg bg-slate-900/70 border border-slate-800 p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                <Mail className="w-4 h-4 text-cyan-400" />
+                <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Automated Email Dispatch
+                </span>
+              </div>
+              {(() => {
+                const emailStatus = workflow.emailDelivery?.status || 'PENDING';
+                const badgeClass =
+                  emailStatus === 'SENT'
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    : emailStatus === 'FAILED'
+                    ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                    : 'bg-slate-800 text-slate-300 border-slate-700';
+                return (
+                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${badgeClass}`}>
+                    {emailStatus}
+                  </span>
+                );
+              })()}
+            </div>
+
+            {workflow.emailDelivery?.recipient ? (
+              <div className="text-xs text-slate-300 space-y-1">
+                <div>
+                  <span className="text-slate-400">Type:</span>{' '}
+                  <strong>
+                    {workflow.emailDelivery.kind === 'MANAGER_ESCALATION_ALERT'
+                      ? 'Manager Escalation Alert'
+                      : 'Customer Resolution & GST Notice'}
+                  </strong>{' '}
+                  • <span className="text-slate-400">Via:</span>{' '}
+                  <span className="font-mono uppercase text-[11px] text-cyan-300">
+                    {workflow.emailDelivery.transport || 'smtp'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400">Recipient:</span>{' '}
+                  <span className="font-mono text-slate-100">{workflow.emailDelivery.recipient}</span>
+                </div>
+                {workflow.emailDelivery.messageId && (
+                  <div className="text-[11px] text-slate-400 truncate">
+                    Message ID: <span className="font-mono text-slate-300">{workflow.emailDelivery.messageId}</span>
+                  </div>
+                )}
+                {workflow.emailDelivery.error && (
+                  <div className="text-[11px] text-rose-300">
+                    Error: {workflow.emailDelivery.error}
+                  </div>
+                )}
+                {workflow.emailDelivery.previewUrl && (
+                  <div className="pt-1">
+                    <a
+                      href={workflow.emailDelivery.previewUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-cyan-300 hover:text-cyan-200 underline underline-offset-2"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      Open Live Email Preview (Ethereal Inbox)
+                    </a>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400">No email dispatch recorded for this workflow yet.</p>
+            )}
+
+            {canApprove && onResendEmail && (
+              <div className="pt-2 border-t border-slate-800/80 flex flex-col sm:flex-row gap-2">
+                <input
+                  type="email"
+                  placeholder="Override recipient email (optional)"
+                  value={customRecipient}
+                  onChange={(e) => setCustomRecipient(e.target.value)}
+                  className="flex-1 rounded-lg bg-slate-950 border border-slate-700 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                />
+                <button
+                  type="button"
+                  disabled={emailSending}
+                  onClick={() => onResendEmail(workflow._id, customRecipient.trim())}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-200 border border-cyan-500/40 transition disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  {emailSending ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Send className="w-3.5 h-3.5" />
+                  )}
+                  {emailSending ? 'Sending...' : 'Test / Resend Email'}
+                </button>
+              </div>
+            )}
+          </div>
+
           {/* Interactive 6-Step Agent Trace Timeline */}
           <div className="rounded-lg bg-slate-900/70 border border-slate-800 p-4">
             <div className="flex items-center gap-2 mb-3">
@@ -523,8 +632,8 @@ export default function AgentTraceDrawer({
           )}
         </div>
 
-        {/* Sticky Manager Approval Footer */}
-        {workflow.status === 'PENDING_APPROVAL' && (
+        {/* Sticky Approval Footer or Employee Read-Only Banner */}
+        {(workflow.status === 'PENDING_APPROVAL' || !canApprove) && (
           <div className="p-4 border-t border-slate-800 bg-slate-900/95 space-y-3">
             {canApprove ? (
               <>
@@ -591,11 +700,12 @@ export default function AgentTraceDrawer({
                 </div>
               </>
             ) : (
-              <div className="flex items-center gap-2 text-xs text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2.5">
-                <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+              <div className="flex items-center gap-2 text-xs text-slate-300 bg-slate-900 border border-slate-800 rounded-lg px-3 py-2.5">
+                <Lock className="w-4 h-4 text-sky-400 shrink-0" />
                 <span>
-                  Human Approval Gate requires <strong>Manager</strong> or <strong>Admin</strong> permissions
-                  (current role: <strong className="capitalize">{userRole}</strong>).
+                  Read-only trace view (<strong className="capitalize">{userRole}</strong>): claim approvals,
+                  INR overrides, and email dispatches are restricted to <strong>Manager</strong> or{' '}
+                  <strong>Admin</strong> roles.
                 </span>
               </div>
             )}

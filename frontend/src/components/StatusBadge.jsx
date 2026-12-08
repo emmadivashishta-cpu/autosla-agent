@@ -36,14 +36,19 @@ const PHASE_STYLES = {
   HUMAN_GATE: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
 };
 
-export function StatusBadge({ status }) {
+export function StatusBadge({ status, employeeView = false }) {
+  const label =
+    employeeView && status === 'PENDING_APPROVAL'
+      ? 'Escalated to Manager'
+      : STATUS_LABELS[status] || status;
+
   return (
     <span
       className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${
         STATUS_STYLES[status] || STATUS_STYLES.PLANNING
       }`}
     >
-      {STATUS_LABELS[status] || status}
+      {label}
     </span>
   );
 }

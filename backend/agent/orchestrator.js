@@ -1,6 +1,7 @@
 import { TicketWorkflow } from '../models/TicketWorkflow.js';
 import { planTicketWithGemini, synthesizeReplyWithGemini } from './geminiService.js';
 import { computeGstCreditBreakdown } from './gstHelper.js';
+import { dispatchWorkflowEmail } from '../services/emailService.js';
 import {
   queryTelemetryAndAccount,
   calculateSlaCredit,
@@ -21,7 +22,14 @@ async function generateTicketId() {
 }
 
 export async function runWorkflowPipeline(
-  { ticketId: explicitTicketId, submittedBy, accountId, claimText, requestedRefundType },
+  {
+    ticketId: explicitTicketId,
+    submittedBy,
+    accountId,
+    customerEmail = '',
+    claimText,
+    requestedRefundType,
+  },
   options = {}
 ) {
   const ticketId = explicitTicketId || (await generateTicketId());
@@ -198,6 +206,7 @@ export async function runWorkflowPipeline(
     ticketId,
     submittedBy,
     accountId,
+    customerEmail: String(customerEmail || telemetry.account.contactEmail || '').trim().toLowerCase(),
     claimText,
     requestedRefundType,
     approvedCreditAmount,
@@ -222,6 +231,15 @@ export async function runWorkflowPipeline(
     status: finalStatus,
     agentTrace: trace,
   });
+
+  if (!options.skipEmail) {
+    const emailDelivery = await dispatchWorkflowEmail({
+      workflow: workflow.toObject(),
+      account: telemetry.account,
+    });
+    workflow.emailDelivery = emailDelivery;
+    await workflow.save();
+  }
 
   return workflow.toObject();
 }

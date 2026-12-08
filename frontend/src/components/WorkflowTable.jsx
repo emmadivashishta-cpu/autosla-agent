@@ -6,6 +6,7 @@ export default function WorkflowTable({
   workflows,
   loading,
   pendingCount = 0,
+  userRole = 'employee',
   statusFilter,
   onStatusFilterChange,
   searchQuery,
@@ -13,9 +14,14 @@ export default function WorkflowTable({
   selectedWorkflowId,
   onSelectWorkflow,
 }) {
+  const employeeView = userRole === 'employee';
   const tabs = [
     { value: 'ALL', label: 'All' },
-    { value: 'PENDING_APPROVAL', label: 'Pending Approval', badge: pendingCount },
+    {
+      value: 'PENDING_APPROVAL',
+      label: employeeView ? 'Escalated to Manager' : 'Pending Approval',
+      badge: pendingCount,
+    },
     { value: 'AUTO_APPROVED', label: 'Auto-Approved' },
     { value: 'APPROVED_BY_HUMAN', label: 'Human Approved' },
     { value: 'REJECTED', label: 'Rejected' },
@@ -25,9 +31,20 @@ export default function WorkflowTable({
     <section className="rounded-xl bg-slate-900/80 border border-slate-800 overflow-hidden">
       <div className="p-4 border-b border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-white">Ticket Workflows & Human Approval Queue</h2>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="text-base font-semibold text-white">
+              {employeeView ? 'Submitted SLA Claims & Operational Status' : 'Ticket Workflows & Human Approval Queue'}
+            </h2>
+            {!employeeView && pendingCount > 0 && (
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/35">
+                Needs Your Review ({pendingCount})
+              </span>
+            )}
+          </div>
           <p className="text-xs text-slate-400 mt-0.5">
-            Select any workflow to inspect AI reasoning, deterministic SLA math, and policy execution traces.
+            {employeeView
+              ? 'Inspect real-time claim progress and read-only telemetry execution traces.'
+              : 'Select any workflow to inspect AI reasoning, approve or override INR credits, and dispatch notices.'}
           </p>
         </div>
 
@@ -198,7 +215,7 @@ export default function WorkflowTable({
                       )}
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap">
-                      <StatusBadge status={wf.status} />
+                      <StatusBadge status={wf.status} employeeView={employeeView} />
                     </td>
                     <td className="py-3.5 px-4 text-right">
                       <ChevronRight className="w-4 h-4 text-slate-400 inline-block" />

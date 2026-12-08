@@ -15,6 +15,12 @@ const envSchema = z.object({
     .optional()
     .default('true')
     .transform((v) => v !== 'false'),
+  SMTP_HOST: z.string().optional().default(''),
+  SMTP_PORT: z.coerce.number().int().positive().default(587),
+  SMTP_USER: z.string().optional().default(''),
+  SMTP_PASS: z.string().optional().default(''),
+  SMTP_FROM: z.string().optional().default('AutoSLA Alerts <alerts@autosla.dev>'),
+  MANAGER_ALERT_EMAIL: z.string().optional().default('emmadivashishta@gmail.com'),
 });
 
 const parsed = envSchema.safeParse(process.env);

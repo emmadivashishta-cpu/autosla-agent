@@ -9,13 +9,19 @@ import { requireAuth, requireRole } from '../middleware/auth.js';
 import { runWorkflowPipeline } from '../agent/orchestrator.js';
 import { applyBillingCredit } from '../agent/tools.js';
 import { computeGstCreditBreakdown } from '../agent/gstHelper.js';
+import { dispatchWorkflowEmail } from '../services/emailService.js';
 
 const router = Router();
 
 const createWorkflowSchema = z.object({
   accountId: z.string().trim().min(2),
+  customerEmail: z.string().trim().email('Invalid customer email address.').optional().or(z.literal('')).default(''),
   claimText: z.string().trim().min(10).max(4000),
   requestedRefundType: z.enum(['ACCOUNT_CREDIT', 'BANK_REFUND']).default('ACCOUNT_CREDIT'),
+});
+
+const resendEmailSchema = z.object({
+  recipient: z.string().trim().email('Please enter a valid recipient email.').optional().or(z.literal('')).default(''),
 });
 
 const decisionSchema = z.object({
@@ -119,6 +125,7 @@ router.post('/', async (req, res, next) => {
     const workflow = await runWorkflowPipeline({
       submittedBy: req.user.id,
       accountId: parsed.data.accountId,
+      customerEmail: parsed.data.customerEmail || account.contactEmail || '',
       claimText: parsed.data.claimText,
       requestedRefundType: parsed.data.requestedRefundType,
     });
@@ -242,17 +249,54 @@ router.post('/:id/decision', requireRole('manager', 'admin'), async (req, res, n
       });
     }
 
+    const accountDoc = await Account.findOne({ accountId: workflow.accountId }).lean();
+    workflow.emailDelivery = await dispatchWorkflowEmail({
+      workflow: workflow.toObject(),
+      account: accountDoc,
+    });
+
     await workflow.save();
 
-    const [updated, account] = await Promise.all([
-      TicketWorkflow.findById(workflow._id)
-        .populate('submittedBy', 'name email role')
-        .populate('reviewedBy', 'name email role')
-        .lean(),
-      Account.findOne({ accountId: workflow.accountId }).lean(),
-    ]);
+    const updated = await TicketWorkflow.findById(workflow._id)
+      .populate('submittedBy', 'name email role')
+      .populate('reviewedBy', 'name email role')
+      .lean();
 
-    return res.json({ workflow: { ...updated, account } });
+    return res.json({ workflow: { ...updated, account: accountDoc } });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/:id/resend-email', requireRole('manager', 'admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid workflow ID format.' });
+    }
+    const parsed = resendEmailSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid recipient email.' });
+    }
+
+    const workflow = await TicketWorkflow.findById(req.params.id);
+    if (!workflow) {
+      return res.status(404).json({ error: 'Ticket workflow not found.' });
+    }
+
+    const accountDoc = await Account.findOne({ accountId: workflow.accountId }).lean();
+    workflow.emailDelivery = await dispatchWorkflowEmail({
+      workflow: workflow.toObject(),
+      account: accountDoc,
+      recipientOverride: parsed.data.recipient,
+    });
+    await workflow.save();
+
+    const updated = await TicketWorkflow.findById(workflow._id)
+      .populate('submittedBy', 'name email role')
+      .populate('reviewedBy', 'name email role')
+      .lean();
+
+    return res.json({ workflow: { ...updated, account: accountDoc } });
   } catch (err) {
     return next(err);
   }
