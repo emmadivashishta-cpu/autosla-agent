@@ -100,10 +100,16 @@ router.post('/telemetry', async (req, res, next) => {
 
 router.get('/metrics', async (req, res, next) => {
   try {
-    const workflows = await TicketWorkflow.find(
-      {},
-      'status aiAssessment.calculatedCredit aiAssessment.confidenceScore aiAssessment.fallbackTriggered'
-    ).lean();
+    const [workflows, accounts, telemetryLogs] = await Promise.all([
+      TicketWorkflow.find(
+        {},
+        'accountId status approvedCreditAmount aiAssessment agentTrace'
+      ).lean(),
+      Account.find({}, 'accountId tier').lean(),
+      TelemetryLog.find({}, 'service downtimeMinutes verifiedOutage settled').lean(),
+    ]);
+
+    const tierMap = Object.fromEntries(accounts.map((a) => [a.accountId, a.tier]));
 
     const totalProcessed = workflows.length;
     const autoApprovedCount = workflows.filter((w) => w.status === 'AUTO_APPROVED').length;
@@ -114,13 +120,65 @@ router.get('/metrics', async (req, res, next) => {
     const totalCreditsIssued = Number(
       workflows
         .filter((w) => w.status === 'AUTO_APPROVED' || w.status === 'APPROVED_BY_HUMAN')
-        .reduce((sum, w) => sum + (w.aiAssessment?.calculatedCredit || 0), 0)
+        .reduce(
+          (sum, w) => sum + (w.approvedCreditAmount ?? w.aiAssessment?.calculatedCredit ?? 0),
+          0
+        )
         .toFixed(2)
     );
 
     const autoApprovedPercent = totalProcessed
       ? Math.round((autoApprovedCount / totalProcessed) * 100)
       : 0;
+
+    // Escalation guardrail trigger breakdown
+    const guardrailTriggers = {
+      duplicateIncidentClaim: 0,
+      noVerifiedBreachForClaim: 0,
+      highValueCredit: 0,
+      bankRefundRequested: 0,
+      enterpriseOrChurnRisk: 0,
+      lowConfidence: 0,
+      repeatClaimant: 0,
+    };
+
+    const byTier = {
+      STANDARD: { count: 0, creditsInr: 0 },
+      PRO: { count: 0, creditsInr: 0 },
+      ENTERPRISE: { count: 0, creditsInr: 0 },
+    };
+
+    for (const wf of workflows) {
+      const policyStep = (wf.agentTrace || []).find((s) => s.toolName === 'evaluatePolicyGate');
+      const checks = policyStep?.output?.checks || {};
+      for (const key of Object.keys(guardrailTriggers)) {
+        if (checks[key]) guardrailTriggers[key] += 1;
+      }
+
+      const tier = tierMap[wf.accountId] || 'STANDARD';
+      if (byTier[tier]) {
+        byTier[tier].count += 1;
+        if (wf.status === 'AUTO_APPROVED' || wf.status === 'APPROVED_BY_HUMAN') {
+          byTier[tier].creditsInr = Number(
+            (
+              byTier[tier].creditsInr +
+              (wf.approvedCreditAmount ?? wf.aiAssessment?.calculatedCredit ?? 0)
+            ).toFixed(2)
+          );
+        }
+      }
+    }
+
+    const serviceStatsMap = {};
+    for (const log of telemetryLogs) {
+      const svc = log.service || 'Unknown';
+      if (!serviceStatsMap[svc]) {
+        serviceStatsMap[svc] = { service: svc, incidents: 0, downtimeMinutes: 0, settledCount: 0 };
+      }
+      serviceStatsMap[svc].incidents += 1;
+      serviceStatsMap[svc].downtimeMinutes += log.downtimeMinutes || 0;
+      if (log.settled) serviceStatsMap[svc].settledCount += 1;
+    }
 
     res.json({
       metrics: {
@@ -131,6 +189,11 @@ router.get('/metrics', async (req, res, next) => {
         approvedByHumanCount,
         rejectedCount,
         totalCreditsIssued,
+      },
+      analytics: {
+        guardrailTriggers,
+        byTier,
+        byService: Object.values(serviceStatsMap).sort((a, b) => b.downtimeMinutes - a.downtimeMinutes),
       },
     });
   } catch (err) {

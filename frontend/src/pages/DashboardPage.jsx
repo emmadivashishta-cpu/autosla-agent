@@ -7,6 +7,8 @@ import TicketSimulator from '../components/TicketSimulator.jsx';
 import WorkflowTable from '../components/WorkflowTable.jsx';
 import AgentTraceDrawer from '../components/AgentTraceDrawer.jsx';
 import CreditLedgerTable from '../components/CreditLedgerTable.jsx';
+import AnalyticsAndTelemetryPanel from '../components/AnalyticsAndTelemetryPanel.jsx';
+import TeamManagementModal from '../components/TeamManagementModal.jsx';
 
 export default function DashboardPage() {
   const { user, canApprove } = useAuth();
@@ -14,6 +16,8 @@ export default function DashboardPage() {
   const [workflows, setWorkflows] = useState([]);
   const [metrics, setMetrics] = useState(null);
   const [accounts, setAccounts] = useState([]);
+  const [telemetryLogs, setTelemetryLogs] = useState([]);
+  const [analytics, setAnalytics] = useState(null);
   const [ledgerEntries, setLedgerEntries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -22,6 +26,7 @@ export default function DashboardPage() {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedWorkflow, setSelectedWorkflow] = useState(null);
+  const [teamModalOpen, setTeamModalOpen] = useState(false);
   const [toast, setToast] = useState(null);
 
   const showToast = useCallback((type, message) => {
@@ -45,7 +50,9 @@ export default function DashboardPage() {
 
       setWorkflows(wfRes.data.workflows || []);
       setMetrics(metricsRes.data.metrics || null);
+      setAnalytics(metricsRes.data.analytics || null);
       setAccounts(accountsRes.data.accounts || []);
+      setTelemetryLogs(accountsRes.data.telemetryLogs || []);
       setLedgerEntries(ledgerRes.data.ledgerEntries || []);
     } catch (err) {
       showToast('error', err.response?.data?.error || 'Failed to load dashboard data.');
@@ -100,14 +107,26 @@ export default function DashboardPage() {
     }
   }
 
-  async function handleDecision(workflowId, decision, reviewNotes, editedCustomerReply) {
+  async function handleDecision(
+    workflowId,
+    decision,
+    reviewNotes,
+    editedCustomerReply,
+    approvedCreditAmount,
+    overrideReason
+  ) {
     setActionLoading(true);
     try {
-      const res = await apiClient.post(`/workflows/${workflowId}/decision`, {
+      const payload = {
         decision,
         reviewNotes,
         editedCustomerReply,
-      });
+      };
+      if (decision === 'approve' && approvedCreditAmount !== undefined && approvedCreditAmount !== null) {
+        payload.approvedCreditAmount = approvedCreditAmount;
+        payload.overrideReason = overrideReason || '';
+      }
+      const res = await apiClient.post(`/workflows/${workflowId}/decision`, payload);
       const updated = res.data.workflow;
       setSelectedWorkflow(updated);
       showToast(
@@ -124,7 +143,7 @@ export default function DashboardPage() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
-      <Navbar />
+      <Navbar onOpenTeam={() => setTeamModalOpen(true)} />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
         {toast && (
@@ -162,6 +181,12 @@ export default function DashboardPage() {
         />
 
         <CreditLedgerTable ledgerEntries={ledgerEntries} loading={loading} />
+
+        <AnalyticsAndTelemetryPanel
+          telemetryLogs={telemetryLogs}
+          analytics={analytics}
+          loading={loading}
+        />
       </main>
 
       <AgentTraceDrawer
@@ -171,6 +196,13 @@ export default function DashboardPage() {
         onClose={() => setSelectedWorkflow(null)}
         onDecision={handleDecision}
         actionLoading={actionLoading}
+      />
+
+      <TeamManagementModal
+        open={teamModalOpen}
+        currentUserId={user?.id}
+        onClose={() => setTeamModalOpen(false)}
+        onNotify={showToast}
       />
     </div>
   );

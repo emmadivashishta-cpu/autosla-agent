@@ -45,7 +45,7 @@ export default function KpiCards({ metrics, loading = false }) {
       label: 'Pending Human Approval',
       value: pendingCount,
       badge: pendingCount > 0 ? `${pendingCount} Action Needed` : 'Queue Clear',
-      sub: 'Escalated by 6 risk gates',
+      sub: 'Escalated by 7 risk gates',
       icon: ClockAlert,
       accent: 'text-amber-400 bg-amber-500/10 border-amber-500/20',
     },

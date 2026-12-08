@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { calculateSlaCredit, evaluatePolicyGate } from '../agent/tools.js';
+import { computeGstCreditBreakdown } from '../agent/gstHelper.js';
 import { planTicketWithGemini, synthesizeReplyWithGemini } from '../agent/geminiService.js';
 import { signUserToken, requireAuth, requireRole } from '../middleware/auth.js';
 import { STRICT_EMAIL_REGEX } from '../models/User.js';
@@ -255,4 +256,65 @@ test('evaluatePolicyGate: blocks duplicate incident claims (DUPLICATE_INCIDENT_C
       (r) => r.includes('DUPLICATE_INCIDENT_CLAIM') && r.includes('TKT-1001')
     )
   );
+});
+
+test('computeGstCreditBreakdown: computes inclusive 18% GST with exact paisa split & handles zero', () => {
+  const zero = computeGstCreditBreakdown(0);
+  assert.equal(zero.sacCode, '998314');
+  assert.equal(zero.taxableBaseInr, 0);
+  assert.equal(zero.cgst9PercentInr, 0);
+  assert.equal(zero.sgst9PercentInr, 0);
+  assert.equal(zero.totalGst18PercentInr, 0);
+  assert.equal(zero.totalCreditInr, 0);
+
+  const exact = computeGstCreditBreakdown(1180);
+  assert.equal(exact.sacCode, '998314');
+  assert.equal(exact.taxableBaseInr, 1000);
+  assert.equal(exact.cgst9PercentInr, 90);
+  assert.equal(exact.sgst9PercentInr, 90);
+  assert.equal(exact.totalGst18PercentInr, 180);
+  assert.equal(exact.totalCreditInr, 1180);
+
+  const odd = computeGstCreditBreakdown(10000);
+  assert.equal(odd.sacCode, '998314');
+  assert.equal(
+    Number((odd.taxableBaseInr + odd.cgst9PercentInr + odd.sgst9PercentInr).toFixed(2)),
+    10000
+  );
+  assert.equal(
+    Number((odd.cgst9PercentInr + odd.sgst9PercentInr).toFixed(2)),
+    odd.totalGst18PercentInr
+  );
+});
+
+test('requireRole(admin): allows admin and blocks manager/employee with 403', () => {
+  const adminOnly = requireRole('admin');
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(payload) {
+      this.body = payload;
+      return this;
+    },
+  });
+
+  let nextCalled = false;
+  adminOnly({ user: { role: 'admin' } }, makeRes(), () => {
+    nextCalled = true;
+  });
+  assert.equal(nextCalled, true);
+
+  for (const role of ['manager', 'employee']) {
+    let blockedNext = false;
+    const res = makeRes();
+    adminOnly({ user: { role } }, res, () => {
+      blockedNext = true;
+    });
+    assert.equal(blockedNext, false);
+    assert.equal(res.statusCode, 403);
+  }
 });

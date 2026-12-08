@@ -8,6 +8,7 @@ import { CreditLedger } from '../models/CreditLedger.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { runWorkflowPipeline } from '../agent/orchestrator.js';
 import { applyBillingCredit } from '../agent/tools.js';
+import { computeGstCreditBreakdown } from '../agent/gstHelper.js';
 
 const router = Router();
 
@@ -21,6 +22,8 @@ const decisionSchema = z.object({
   decision: z.enum(['approve', 'reject']),
   reviewNotes: z.string().trim().max(1000).optional().default(''),
   editedCustomerReply: z.string().trim().max(4000).optional(),
+  approvedCreditAmount: z.coerce.number().min(0).max(10000000).optional(),
+  overrideReason: z.string().trim().max(500).optional().default(''),
 });
 
 function escapeRegex(value) {
@@ -156,17 +159,29 @@ router.post('/:id/decision', requireRole('manager', 'admin'), async (req, res, n
       });
     }
 
-    const { decision, reviewNotes, editedCustomerReply } = parsed.data;
+    const {
+      decision,
+      reviewNotes,
+      editedCustomerReply,
+      approvedCreditAmount,
+      overrideReason,
+    } = parsed.data;
     if (editedCustomerReply) {
       workflow.aiAssessment.draftedCustomerReply = editedCustomerReply;
     }
 
     if (decision === 'approve') {
-      const creditAmount = Number(workflow.aiAssessment?.calculatedCredit || 0);
+      const calculatedDefault = Number(workflow.aiAssessment?.calculatedCredit || 0);
+      const finalCreditAmount =
+        typeof approvedCreditAmount === 'number' && !Number.isNaN(approvedCreditAmount)
+          ? Number(approvedCreditAmount.toFixed(2))
+          : calculatedDefault;
+      const isOverride = finalCreditAmount !== calculatedDefault;
+
       const ledgerResult = await applyBillingCredit(
         workflow.accountId,
         workflow.ticketId,
-        creditAmount,
+        finalCreditAmount,
         {
           telemetryLogIds: workflow.linkedIncidentIds || [],
           approvedBy: req.user.email,
@@ -175,6 +190,11 @@ router.post('/:id/decision', requireRole('manager', 'admin'), async (req, res, n
 
       workflow.status = 'APPROVED_BY_HUMAN';
       workflow.ledgerId = ledgerResult.ledgerId;
+      workflow.approvedCreditAmount = finalCreditAmount;
+      workflow.overrideReason = isOverride
+        ? overrideReason || `Manager adjusted payout from ₹${calculatedDefault} to ₹${finalCreditAmount}.`
+        : '';
+      workflow.gstBreakdown = computeGstCreditBreakdown(finalCreditAmount);
       workflow.aiAssessment.decision = 'APPROVED_BY_HUMAN';
       workflow.reviewedBy = req.user.id;
       workflow.reviewNotes = reviewNotes || 'Approved by manager after human gate review.';
@@ -186,11 +206,15 @@ router.post('/:id/decision', requireRole('manager', 'admin'), async (req, res, n
           decision: 'approve',
           reviewer: req.user.email,
           role: req.user.role,
-          creditAmount,
+          calculatedCredit: calculatedDefault,
+          approvedCreditAmount: finalCreditAmount,
+          overrideApplied: isOverride,
+          overrideReason: workflow.overrideReason,
           reviewNotes: workflow.reviewNotes,
         },
         output: {
           status: 'APPROVED_BY_HUMAN',
+          gstBreakdown: workflow.gstBreakdown,
           ...ledgerResult,
         },
         timestamp: new Date(),

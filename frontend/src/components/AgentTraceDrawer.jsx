@@ -12,6 +12,8 @@ import {
   Lock,
   Loader2,
   ReceiptText,
+  Printer,
+  Download,
 } from 'lucide-react';
 import { StatusBadge, TierBadge, SentimentBadge, PhaseBadge } from './StatusBadge.jsx';
 import { formatINR } from '../utils/currency.js';
@@ -37,12 +39,20 @@ export default function AgentTraceDrawer({
   const [expandedSteps, setExpandedSteps] = useState({});
   const [reviewNotes, setReviewNotes] = useState('');
   const [replyDraft, setReplyDraft] = useState('');
+  const [approvedAmount, setApprovedAmount] = useState('');
+  const [overrideReason, setOverrideReason] = useState('');
+  const [showGstNote, setShowGstNote] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (workflow) {
       setReplyDraft(workflow.aiAssessment?.draftedCustomerReply || '');
       setReviewNotes('');
+      setApprovedAmount(
+        String(workflow.approvedCreditAmount ?? workflow.aiAssessment?.calculatedCredit ?? 0)
+      );
+      setOverrideReason(workflow.overrideReason || '');
+      setShowGstNote(false);
       setExpandedSteps({});
     }
   }, [workflow]);
@@ -154,19 +164,129 @@ export default function AgentTraceDrawer({
             </div>
 
             <div className="rounded-lg bg-slate-900/70 border border-slate-800 p-4">
-              <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                Deterministic SLA Math (INR)
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Deterministic SLA Math (INR)
+                </div>
+                {workflow.approvedCreditAmount !== null &&
+                  workflow.approvedCreditAmount !== undefined &&
+                  workflow.approvedCreditAmount !== (ai.calculatedCredit ?? 0) && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                      Manager Override
+                    </span>
+                  )}
               </div>
               <div className="text-lg font-bold text-teal-300">
-                {formatINR(ai.calculatedCredit ?? 0, { minimumFractionDigits: 2 })}{' '}
+                {formatINR(workflow.approvedCreditAmount ?? ai.calculatedCredit ?? 0, {
+                  minimumFractionDigits: 2,
+                })}{' '}
                 <span className="text-xs font-normal text-slate-400">
                   ({slaStep?.output?.creditPercent ?? 0}% of{' '}
                   {formatINR(slaStep?.output?.monthlyFee ?? 0)})
                 </span>
               </div>
+              {workflow.approvedCreditAmount !== null &&
+                workflow.approvedCreditAmount !== undefined &&
+                workflow.approvedCreditAmount !== (ai.calculatedCredit ?? 0) && (
+                  <div className="mt-1 text-xs text-amber-200">
+                    AI recommended {formatINR(ai.calculatedCredit ?? 0, { minimumFractionDigits: 2 })}
+                    {workflow.overrideReason ? ` — Reason: ${workflow.overrideReason}` : ''}
+                  </div>
+                )}
               <div className="mt-1 font-mono text-[11px] text-slate-300">
                 {slaStep?.output?.formula || 'No SLA calculation logged'}
               </div>
+
+              {(workflow.status === 'AUTO_APPROVED' || workflow.status === 'APPROVED_BY_HUMAN') &&
+                workflow.gstBreakdown && (
+                  <div className="mt-3 pt-3 border-t border-slate-800">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowGstNote((prev) => !prev)}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-300 hover:text-indigo-200 cursor-pointer"
+                      >
+                        <ReceiptText className="w-3.5 h-3.5" />
+                        {showGstNote ? 'Hide GST Credit Note' : 'Preview Indian B2B GST Credit Note'}
+                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const g = workflow.gstBreakdown;
+                            const txt = [
+                              'TAX CREDIT NOTE (INDIAN B2B GST)',
+                              `Credit Note / Ledger ID: ${workflow.ledgerId || workflow.ticketId}`,
+                              `Ticket: ${workflow.ticketId}`,
+                              `Account: ${workflow.accountName || workflow.accountId} (${workflow.accountId})`,
+                              `SAC Code: ${g.sacCode || '998314'}`,
+                              `Taxable Value: INR ${Number(g.taxableBaseInr || 0).toFixed(2)}`,
+                              `CGST (9%): INR ${Number(g.cgst9PercentInr || 0).toFixed(2)}`,
+                              `SGST (9%): INR ${Number(g.sgst9PercentInr || 0).toFixed(2)}`,
+                              `Total GST (18%): INR ${Number(g.totalGst18PercentInr || 0).toFixed(2)}`,
+                              `Total Credit Issued: INR ${Number(g.totalCreditInr || 0).toFixed(2)}`,
+                              `Override Reason: ${workflow.overrideReason || 'Standard Policy Settlement'}`,
+                            ].join('\n');
+                            const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = `${workflow.ticketId}-gst-credit-note.txt`;
+                            a.click();
+                            URL.revokeObjectURL(url);
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer"
+                        >
+                          <Download className="w-3 h-3" />
+                          Download
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => window.print()}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer"
+                        >
+                          <Printer className="w-3 h-3" />
+                          Print
+                        </button>
+                      </div>
+                    </div>
+
+                    {showGstNote && (
+                      <div className="mt-3 rounded-lg bg-slate-950 border border-slate-800 p-3 text-xs space-y-1.5">
+                        <div className="flex items-center justify-between text-slate-300 font-semibold border-b border-slate-800 pb-1.5">
+                          <span>B2B GST Credit Note ({workflow.ledgerId || workflow.ticketId})</span>
+                          <span className="font-mono text-[11px] text-indigo-300">
+                            SAC {workflow.gstBreakdown.sacCode || '998314'}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-slate-400">
+                          <span>Taxable Base Value</span>
+                          <span className="font-mono text-slate-200">
+                            {formatINR(workflow.gstBreakdown.taxableBaseInr, { minimumFractionDigits: 2 })}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-slate-400">
+                          <span>CGST @ 9%</span>
+                          <span className="font-mono text-slate-200">
+                            {formatINR(workflow.gstBreakdown.cgst9PercentInr, { minimumFractionDigits: 2 })}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-slate-400">
+                          <span>SGST @ 9%</span>
+                          <span className="font-mono text-slate-200">
+                            {formatINR(workflow.gstBreakdown.sgst9PercentInr, { minimumFractionDigits: 2 })}
+                          </span>
+                        </div>
+                        <div className="flex justify-between font-semibold text-teal-300 border-t border-slate-800 pt-1.5">
+                          <span>Total Credit (18% GST Inclusive)</span>
+                          <span className="font-mono">
+                            {formatINR(workflow.gstBreakdown.totalCreditInr, { minimumFractionDigits: 2 })}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
             </div>
           </div>
 
@@ -363,6 +483,33 @@ export default function AgentTraceDrawer({
           <div className="p-4 border-t border-slate-800 bg-slate-900/95 space-y-3">
             {canApprove ? (
               <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-400 mb-1">
+                      Approved Credit Amount (INR)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={approvedAmount}
+                      onChange={(e) => setApprovedAmount(e.target.value)}
+                      className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-400 mb-1">
+                      Override Reason (optional)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g., Partial goodwill settlement"
+                      value={overrideReason}
+                      onChange={(e) => setOverrideReason(e.target.value)}
+                      className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                </div>
                 <input
                   type="text"
                   placeholder="Add review notes for this decision..."
@@ -383,7 +530,14 @@ export default function AgentTraceDrawer({
                   <button
                     type="button"
                     disabled={actionLoading}
-                    onClick={() => onDecision(workflow._id, 'approve', reviewNotes, replyDraft)}
+                    onClick={() => {
+                      const parsed = Number(approvedAmount);
+                      const finalAmt =
+                        Number.isFinite(parsed) && parsed >= 0
+                          ? parsed
+                          : workflow.aiAssessment?.calculatedCredit ?? 0;
+                      onDecision(workflow._id, 'approve', reviewNotes, replyDraft, finalAmt, overrideReason);
+                    }}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition disabled:opacity-50 cursor-pointer"
                   >
                     {actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}

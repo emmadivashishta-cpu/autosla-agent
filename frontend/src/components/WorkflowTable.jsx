@@ -163,7 +163,14 @@ export default function WorkflowTable({
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap">
                       <div className="text-xs font-semibold text-teal-300">
-                        {formatINR(ai.calculatedCredit ?? 0, { minimumFractionDigits: 2 })}
+                        {formatINR(wf.approvedCreditAmount ?? ai.calculatedCredit ?? 0, {
+                          minimumFractionDigits: 2,
+                        })}
+                        {wf.approvedCreditAmount !== null &&
+                        wf.approvedCreditAmount !== undefined &&
+                        wf.approvedCreditAmount !== ai.calculatedCredit ? (
+                          <span className="ml-1 text-[10px] text-amber-300 font-normal">(Adjusted)</span>
+                        ) : null}
                       </div>
                       <div className="text-[11px] text-slate-400">
                         {wf.ledgerId ? (

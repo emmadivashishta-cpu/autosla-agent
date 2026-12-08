@@ -5,6 +5,7 @@ import { env } from './config/env.js';
 import authRoutes from './routes/authRoutes.js';
 import workflowRoutes from './routes/workflowRoutes.js';
 import seedRoutes from './routes/seedRoutes.js';
+import adminRoutes from './routes/adminRoutes.js';
 
 export function createApp() {
   const app = express();
@@ -46,6 +47,7 @@ export function createApp() {
     res.status(404).json({ error: 'Auth endpoint not found.' });
   });
   app.use('/api/workflows', workflowRoutes);
+  app.use('/api/admin', adminRoutes);
   app.use('/api', seedRoutes);
 
   app.use((req, res) => {

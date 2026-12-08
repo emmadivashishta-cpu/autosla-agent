@@ -1,4 +1,4 @@
-import { LogOut } from 'lucide-react';
+import { LogOut, Users } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import BrandLogo from './BrandLogo.jsx';
 
@@ -11,8 +11,8 @@ function getInitials(name) {
     .join('');
 }
 
-export default function Navbar() {
-  const { user, logout } = useAuth();
+export default function Navbar({ onOpenTeam }) {
+  const { user, isAdmin, logout } = useAuth();
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur">
@@ -20,6 +20,17 @@ export default function Navbar() {
         <BrandLogo size="md" showSubtitle />
 
         <div className="flex items-center gap-3">
+          {isAdmin && onOpenTeam && (
+            <button
+              type="button"
+              onClick={onOpenTeam}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-purple-200 bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/30 transition cursor-pointer"
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Team &amp; Access</span>
+            </button>
+          )}
+
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-full bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-xs font-semibold text-indigo-300">
               {getInitials(user?.name)}

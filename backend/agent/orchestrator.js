@@ -1,5 +1,6 @@
 import { TicketWorkflow } from '../models/TicketWorkflow.js';
 import { planTicketWithGemini, synthesizeReplyWithGemini } from './geminiService.js';
+import { computeGstCreditBreakdown } from './gstHelper.js';
 import {
   queryTelemetryAndAccount,
   calculateSlaCredit,
@@ -148,6 +149,8 @@ export async function runWorkflowPipeline(
   // Step 6 — Tool 3: applyBillingCredit OR pause at HUMAN_GATE
   let finalStatus = 'PENDING_APPROVAL';
   let ledgerId = null;
+  let approvedCreditAmount = null;
+  let gstBreakdown = computeGstCreditBreakdown(0);
 
   if (!policyGate.escalate) {
     const ledgerUpdate = await applyBillingCredit(accountId, ticketId, sla.calculatedCredit, {
@@ -156,6 +159,8 @@ export async function runWorkflowPipeline(
     });
     finalStatus = 'AUTO_APPROVED';
     ledgerId = ledgerUpdate.ledgerId;
+    approvedCreditAmount = sla.calculatedCredit;
+    gstBreakdown = computeGstCreditBreakdown(sla.calculatedCredit);
     trace.push({
       step: 6,
       phase: 'TOOL_CALL',
@@ -190,6 +195,8 @@ export async function runWorkflowPipeline(
     accountId,
     claimText,
     requestedRefundType,
+    approvedCreditAmount,
+    gstBreakdown,
     ledgerId,
     linkedIncidentIds,
     duplicateIncidentRefs: telemetry.duplicateIncidentRefs,
