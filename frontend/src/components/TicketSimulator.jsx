@@ -94,7 +94,7 @@ export default function TicketSimulator({ accounts = [], onSimulate, submitting 
         <div>
           <h2 className="text-base font-semibold text-white">New Ticket Simulator</h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Select an Indian enterprise/SMB account and run a 1-click preset or custom claim through the 6-step autonomous Gemini pipeline.
+            Select an account and run a preset scenario or custom support claim through the autonomous SLA pipeline.
           </p>
         </div>
 

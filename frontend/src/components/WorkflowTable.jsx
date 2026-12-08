@@ -26,17 +26,8 @@ export default function WorkflowTable({
       <div className="p-4 border-b border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-white">Ticket Workflows & Human Approval Queue</h2>
-          <p className="text-xs text-slate-400 flex items-center gap-1.5 flex-wrap mt-0.5">
-            <span>Click any row to inspect the 6-step Agent Trace:</span>
-            <span className="font-mono text-[11px] text-sky-300">PLAN</span>
-            <span>→</span>
-            <span className="font-mono text-[11px] text-indigo-300">TOOL_CALL</span>
-            <span>→</span>
-            <span className="font-mono text-[11px] text-teal-300">OBSERVATION</span>
-            <span>→</span>
-            <span className="font-mono text-[11px] text-purple-300">POLICY_CHECK</span>
-            <span>→</span>
-            <span className="font-mono text-[11px] text-amber-300">HUMAN_GATE</span>
+          <p className="text-xs text-slate-400 mt-0.5">
+            Select any workflow to inspect AI reasoning, deterministic SLA math, and policy execution traces.
           </p>
         </div>
 
