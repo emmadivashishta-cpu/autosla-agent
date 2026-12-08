@@ -11,7 +11,7 @@ import AnalyticsAndTelemetryPanel from '../components/AnalyticsAndTelemetryPanel
 import TeamManagementModal from '../components/TeamManagementModal.jsx';
 
 export default function DashboardPage() {
-  const { user, canApprove } = useAuth();
+  const { user, canApprove, isAdmin } = useAuth();
 
   const [workflows, setWorkflows] = useState([]);
   const [metrics, setMetrics] = useState(null);
@@ -21,6 +21,7 @@ export default function DashboardPage() {
   const [ledgerEntries, setLedgerEntries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [sampleBusy, setSampleBusy] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
 
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -141,6 +142,23 @@ export default function DashboardPage() {
     }
   }
 
+  async function handleLoadSampleData() {
+    setSampleBusy(true);
+    try {
+      const res = await apiClient.post('/seed/sample-data');
+      const count = res.data?.result?.accountsUpserted ?? 3;
+      showToast(
+        'success',
+        `Loaded ${count} sample Indian B2B SaaS accounts and telemetry logs.`
+      );
+      await loadDashboard();
+    } catch (err) {
+      showToast('error', err.response?.data?.error || 'Failed to load sample workspace data.');
+    } finally {
+      setSampleBusy(false);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <Navbar onOpenTeam={() => setTeamModalOpen(true)} />
@@ -162,6 +180,9 @@ export default function DashboardPage() {
 
         <TicketSimulator
           accounts={accounts}
+          isAdmin={isAdmin}
+          onLoadSampleData={handleLoadSampleData}
+          sampleBusy={sampleBusy}
           onSimulate={handleSimulateTicket}
           onCreateAccount={handleCreateAccount}
           onCreateTelemetry={handleCreateTelemetry}

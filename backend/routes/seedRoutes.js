@@ -5,7 +5,11 @@ import { TelemetryLog } from '../models/TelemetryLog.js';
 import { TicketWorkflow } from '../models/TicketWorkflow.js';
 import { CreditLedger } from '../models/CreditLedger.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
-import { seedDatabase } from '../seed.js';
+import {
+  seedDatabase,
+  seedSampleWorkspaceData,
+  resetWorkspaceActivity,
+} from '../seed.js';
 
 const router = Router();
 
@@ -213,6 +217,24 @@ router.get('/ledger', async (req, res, next) => {
 router.post('/seed', requireRole('admin'), async (req, res, next) => {
   try {
     const result = await seedDatabase({ force: true });
+    res.json({ ok: true, result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/seed/sample-data', requireRole('admin'), async (req, res, next) => {
+  try {
+    const result = await seedSampleWorkspaceData();
+    res.json({ ok: true, result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/seed/reset', requireRole('admin'), async (req, res, next) => {
+  try {
+    const result = await resetWorkspaceActivity();
     res.json({ ok: true, result });
   } catch (err) {
     next(err);

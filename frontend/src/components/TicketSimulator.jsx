@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
-import { Play, Plus, Activity, Loader2, CheckCircle2, X } from 'lucide-react';
+import { Play, Plus, Activity, Loader2, CheckCircle2, X, Database } from 'lucide-react';
 import { TierBadge } from './StatusBadge.jsx';
 import { formatINR } from '../utils/currency.js';
 
@@ -14,6 +14,9 @@ const AGENT_PIPELINE_STEPS = [
 
 export default function TicketSimulator({
   accounts = [],
+  isAdmin = false,
+  onLoadSampleData,
+  sampleBusy = false,
   onSimulate,
   onCreateAccount,
   onCreateTelemetry,
@@ -144,6 +147,25 @@ export default function TicketSimulator({
         </div>
 
         <div className="flex flex-wrap gap-2">
+          {isAdmin && onLoadSampleData && (
+            <button
+              type="button"
+              disabled={sampleBusy}
+              onClick={onLoadSampleData}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition disabled:opacity-50 cursor-pointer ${
+                accounts.length === 0
+                  ? 'border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200'
+                  : 'border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-200'
+              }`}
+            >
+              {sampleBusy ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+              ) : (
+                <Database className="w-3.5 h-3.5 text-emerald-400" />
+              )}
+              {sampleBusy ? 'Loading Sample Data...' : 'Load Sample Data'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
