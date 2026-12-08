@@ -66,10 +66,10 @@ VITE_API_URL=http://localhost:5000/api
 
 Auto-seeded on startup (if empty) and via `POST /api/seed` (Admin only):
 
-- **Demo Users** (password: `Demo@123`, or use the 1-click **Quick Demo Role Switcher**):
-  - `employee@autosla.dev` — Ananya Sharma (`employee`)
-  - `manager@autosla.dev` — Rohan Deshmukh (`manager`)
-  - `admin@autosla.dev` — Priya Nair (`admin`)
+- **Seeded Accounts** (verified via `POST /api/auth/login` with `bcryptjs` password hashes, or via the 1-click **Quick Role Switcher**):
+  - `emmadivashishta@gmail.com` — Emmadi Vashishta (`admin`, password: `Vashi@AutoSLA2026`)
+  - `manager@autosla.dev` — Rohan Deshmukh (`manager`, password: `Demo@AutoSLA2026`)
+  - `employee@autosla.dev` — Ananya Sharma (`employee`, password: `Demo@AutoSLA2026`)
 - **Demo Accounts & Telemetry (Autonomous Cap: `₹10,000`):**
   1. **`ACC-101`** (BharatMart Retail Pvt. Ltd., `STANDARD`, `₹15,000/mo`, `0` recent claims) + Verified `65 min` `API-Gateway` outage in `ap-south-1` (Mumbai) -> **`AUTO_APPROVED`** (`₹1,500` credit).
   2. **`ACC-202`** (FinSetu Capital Technologies, `ENTERPRISE`, `₹1,60,000/mo`, `0` recent claims) + Verified `140 min` `Auth-Service` outage in `ap-south-1` (Mumbai) -> **`PENDING_APPROVAL`** (`₹40,000` credit > `₹10,000` cap + `ENTERPRISE` tier).

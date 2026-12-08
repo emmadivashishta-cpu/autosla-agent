@@ -8,7 +8,9 @@ async function startServer() {
     await connectDB();
     const seedResult = await seedDatabase({ force: false });
     if (seedResult.seeded) {
-      console.log('[AutoSLA] Auto-seeded demo users & accounts (ACC-101, ACC-202, ACC-303).');
+      console.log('[AutoSLA] Auto-seeded demo accounts (ACC-101, ACC-202, ACC-303) & auth users.');
+    } else if (seedResult.usersSynced) {
+      console.log('[AutoSLA] Verified/synced auth seed users (emmadivashishta@gmail.com, manager, employee).');
     }
 
     const app = createApp();

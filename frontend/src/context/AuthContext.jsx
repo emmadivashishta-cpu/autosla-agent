@@ -3,6 +3,21 @@ import apiClient, { TOKEN_STORAGE_KEY, USER_STORAGE_KEY } from '../api/client.js
 
 const AuthContext = createContext(null);
 
+const DEMO_ROLE_CREDENTIALS = {
+  employee: {
+    email: 'employee@autosla.dev',
+    password: 'Demo@AutoSLA2026',
+  },
+  manager: {
+    email: 'manager@autosla.dev',
+    password: 'Demo@AutoSLA2026',
+  },
+  admin: {
+    email: 'emmadivashishta@gmail.com',
+    password: 'Vashi@AutoSLA2026',
+  },
+};
+
 export function AuthProvider({ children }) {
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_STORAGE_KEY));
   const [user, setUser] = useState(() => {
@@ -57,7 +72,23 @@ export function AuthProvider({ children }) {
 
   const login = useCallback(
     async (email, password) => {
-      const res = await apiClient.post('/auth/login', { email, password });
+      const res = await apiClient.post('/auth/login', {
+        email: String(email || '').trim(),
+        password: String(password || ''),
+      });
+      persistSession(res.data.token, res.data.user);
+      return res.data.user;
+    },
+    [persistSession]
+  );
+
+  const register = useCallback(
+    async (name, email, password) => {
+      const res = await apiClient.post('/auth/register', {
+        name: String(name || '').trim(),
+        email: String(email || '').trim(),
+        password: String(password || ''),
+      });
       persistSession(res.data.token, res.data.user);
       return res.data.user;
     },
@@ -66,11 +97,13 @@ export function AuthProvider({ children }) {
 
   const switchDemoRole = useCallback(
     async (role) => {
-      const res = await apiClient.post('/auth/demo-login', { role });
-      persistSession(res.data.token, res.data.user);
-      return res.data.user;
+      const creds = DEMO_ROLE_CREDENTIALS[role];
+      if (!creds) {
+        throw new Error(`Unsupported demo role '${role}'.`);
+      }
+      return login(creds.email, creds.password);
     },
-    [persistSession]
+    [login]
   );
 
   const canApprove = user?.role === 'manager' || user?.role === 'admin';
@@ -85,6 +118,7 @@ export function AuthProvider({ children }) {
         canApprove,
         isAdmin,
         login,
+        register,
         switchDemoRole,
         logout,
       }}

@@ -1,19 +1,20 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { User } from '../models/User.js';
-import { env } from '../config/env.js';
+import { User, STRICT_EMAIL_REGEX } from '../models/User.js';
 import { requireAuth, signUserToken } from '../middleware/auth.js';
 
 const router = Router();
 
-const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(6),
+export const loginSchema = z.object({
+  email: z.string().trim().regex(STRICT_EMAIL_REGEX, 'Please enter a valid email address.'),
+  password: z.string().min(1, 'Password is required.'),
 });
 
-const demoLoginSchema = z.object({
-  role: z.enum(['employee', 'manager', 'admin']),
+export const registerSchema = z.object({
+  name: z.string().trim().min(2, 'Name must be at least 2 characters.').max(80),
+  email: z.string().trim().regex(STRICT_EMAIL_REGEX, 'Please enter a valid email address.'),
+  password: z.string().min(8, 'Password must be at least 8 characters.').max(128),
 });
 
 function formatUser(user) {
@@ -29,10 +30,13 @@ router.post('/login', async (req, res, next) => {
   try {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ error: 'Invalid credentials format.', details: parsed.error.flatten() });
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Please enter a valid email address and password.',
+      });
     }
 
-    const user = await User.findOne({ email: parsed.data.email.toLowerCase() });
+    const emailNormalized = parsed.data.email.toLowerCase();
+    const user = await User.findOne({ email: emailNormalized });
     if (!user) {
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
@@ -49,31 +53,46 @@ router.post('/login', async (req, res, next) => {
   }
 });
 
-router.post('/demo-login', async (req, res, next) => {
+router.post('/register', async (req, res, next) => {
   try {
-    if (!env.ALLOW_DEMO_AUTH) {
-      return res.status(403).json({ error: 'Quick Demo Role Switcher is disabled.' });
-    }
-
-    const parsed = demoLoginSchema.safeParse(req.body);
+    const parsed = registerSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ error: 'Role must be employee, manager, or admin.' });
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Invalid registration details.',
+      });
     }
 
-    const user = await User.findOne({ role: parsed.data.role });
-    if (!user) {
-      return res.status(404).json({ error: `Demo user for role '${parsed.data.role}' not found.` });
+    const emailNormalized = parsed.data.email.toLowerCase();
+    const existing = await User.findOne({ email: emailNormalized }).lean();
+    if (existing) {
+      return res.status(409).json({ error: 'An account with this email already exists.' });
     }
+
+    const passwordHash = await bcrypt.hash(parsed.data.password, 10);
+    const user = await User.create({
+      name: parsed.data.name,
+      email: emailNormalized,
+      passwordHash,
+      role: 'employee',
+    });
 
     const token = signUserToken(user);
-    return res.json({ token, user: formatUser(user) });
+    return res.status(201).json({ token, user: formatUser(user) });
   } catch (err) {
     return next(err);
   }
 });
 
-router.get('/me', requireAuth, (req, res) => {
-  res.json({ user: req.user });
+router.get('/me', requireAuth, async (req, res, next) => {
+  try {
+    const user = await User.findById(req.user.id).select('_id name email role').lean();
+    if (!user) {
+      return res.status(401).json({ error: 'Account no longer exists. Please sign in again.' });
+    }
+    return res.json({ user: formatUser(user) });
+  } catch (err) {
+    return next(err);
+  }
 });
 
 export default router;

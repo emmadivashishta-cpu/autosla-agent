@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { calculateSlaCredit, evaluatePolicyGate } from '../agent/tools.js';
 import { planTicketWithGemini, synthesizeReplyWithGemini } from '../agent/geminiService.js';
 import { signUserToken, requireAuth, requireRole } from '../middleware/auth.js';
+import { STRICT_EMAIL_REGEX } from '../models/User.js';
+import { loginSchema, registerSchema } from '../routes/authRoutes.js';
 
 test('calculateSlaCredit: 99.9% SLA allows 43.2m; <= 43.2m returns ₹0', () => {
   const res = calculateSlaCredit(15000, 99.9, 43.2);
@@ -184,4 +186,40 @@ test('JWT RBAC middleware blocks unauthenticated and employee decision requests'
     passed = true;
   });
   assert.equal(passed, true);
+});
+
+test('Auth validation enforces strict email format and password rules', () => {
+  assert.equal(STRICT_EMAIL_REGEX.test('emmadivashishta@gmail.com'), true);
+  assert.equal(STRICT_EMAIL_REGEX.test('invalid-email'), false);
+  assert.equal(STRICT_EMAIL_REGEX.test('user@domain'), false);
+
+  assert.equal(
+    loginSchema.safeParse({ email: 'emmadivashishta@gmail.com', password: 'Vashi@AutoSLA2026' }).success,
+    true
+  );
+  assert.equal(
+    loginSchema.safeParse({ email: 'not-an-email', password: 'Vashi@AutoSLA2026' }).success,
+    false
+  );
+  assert.equal(
+    loginSchema.safeParse({ email: 'emmadivashishta@gmail.com', password: '' }).success,
+    false
+  );
+
+  assert.equal(
+    registerSchema.safeParse({
+      name: 'New User',
+      email: 'newuser@autosla.dev',
+      password: 'Password@123',
+    }).success,
+    true
+  );
+  assert.equal(
+    registerSchema.safeParse({
+      name: 'New User',
+      email: 'newuser@autosla.dev',
+      password: 'short',
+    }).success,
+    false
+  );
 });

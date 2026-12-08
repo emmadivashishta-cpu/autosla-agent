@@ -111,7 +111,8 @@ export default function DashboardPage() {
       <Navbar
         onReseed={handleReseed}
         reseeding={reseeding}
-        onRoleSwitch={(u) => showToast('success', `Switched active RBAC role to ${u.role.toUpperCase()} (${u.name})`)}
+        onRoleSwitch={(u) => showToast('success', `Authenticated as ${u.role.toUpperCase()} (${u.email})`)}
+        onRoleError={(msg) => showToast('error', msg)}
       />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">

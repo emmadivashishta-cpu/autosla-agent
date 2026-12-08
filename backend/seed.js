@@ -5,14 +5,67 @@ import { TelemetryLog } from './models/TelemetryLog.js';
 import { TicketWorkflow } from './models/TicketWorkflow.js';
 import { runWorkflowPipeline } from './agent/orchestrator.js';
 
-export const DEMO_PASSWORD = 'Demo@123';
+export const SEED_CREDENTIALS = {
+  admin: {
+    name: 'Emmadi Vashishta',
+    email: 'emmadivashishta@gmail.com',
+    password: 'Vashi@AutoSLA2026',
+    role: 'admin',
+  },
+  manager: {
+    name: 'Rohan Deshmukh',
+    email: 'manager@autosla.dev',
+    password: 'Demo@AutoSLA2026',
+    role: 'manager',
+  },
+  employee: {
+    name: 'Ananya Sharma',
+    email: 'employee@autosla.dev',
+    password: 'Demo@AutoSLA2026',
+    role: 'employee',
+  },
+};
+
+/**
+ * Ensures the primary Admin account (emmadivashishta@gmail.com) and demo accounts
+ * exist with up-to-date bcryptjs password hashes even when old seed data exists.
+ */
+export async function ensureAuthSeedUsers() {
+  await User.deleteMany({ email: 'admin@autosla.dev' });
+
+  const entries = Object.values(SEED_CREDENTIALS);
+  const upsertedUsers = {};
+
+  for (const entry of entries) {
+    const passwordHash = await bcrypt.hash(entry.password, 10);
+    const doc = await User.findOneAndUpdate(
+      { email: entry.email },
+      {
+        $set: {
+          name: entry.name,
+          email: entry.email,
+          passwordHash,
+          role: entry.role,
+        },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    upsertedUsers[entry.role] = doc;
+  }
+
+  return upsertedUsers;
+}
 
 export async function seedDatabase({ force = false } = {}) {
-  const existingUsers = await User.countDocuments();
+  const usersByRole = await ensureAuthSeedUsers();
   const existingAccounts = await Account.countDocuments();
 
-  if (!force && existingUsers > 0 && existingAccounts > 0) {
-    return { seeded: false, reason: 'Database already populated' };
+  if (!force && existingAccounts > 0) {
+    return {
+      seeded: false,
+      usersSynced: true,
+      reason: 'Accounts already populated; auth seed users verified/updated',
+    };
   }
 
   if (force) {
@@ -20,35 +73,11 @@ export async function seedDatabase({ force = false } = {}) {
       TicketWorkflow.deleteMany({}),
       TelemetryLog.deleteMany({}),
       Account.deleteMany({}),
-      User.deleteMany({}),
     ]);
   }
 
-  const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10);
-
-  const users = await User.insertMany([
-    {
-      name: 'Ananya Sharma',
-      email: 'employee@autosla.dev',
-      passwordHash,
-      role: 'employee',
-    },
-    {
-      name: 'Rohan Deshmukh',
-      email: 'manager@autosla.dev',
-      passwordHash,
-      role: 'manager',
-    },
-    {
-      name: 'Priya Nair',
-      email: 'admin@autosla.dev',
-      passwordHash,
-      role: 'admin',
-    },
-  ]);
-
-  const employeeUser = users.find((u) => u.role === 'employee');
-  const managerUser = users.find((u) => u.role === 'manager');
+  const employeeUser = usersByRole.employee;
+  const managerUser = usersByRole.manager;
 
   await Account.insertMany([
     {
@@ -184,5 +213,5 @@ export async function seedDatabase({ force = false } = {}) {
   // Keep ACC-101 recentClaimsCount90d at 0 so live preset ACC-101 demonstrates AUTO_APPROVED cleanly
   await Account.updateOne({ accountId: 'ACC-101' }, { $set: { recentClaimsCount90d: 0 } });
 
-  return { seeded: true };
+  return { seeded: true, usersSynced: true };
 }
