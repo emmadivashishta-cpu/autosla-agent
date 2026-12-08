@@ -42,6 +42,9 @@ export function createApp() {
   });
 
   app.use('/api/auth', authRoutes);
+  app.use('/api/auth', (_req, res) => {
+    res.status(404).json({ error: 'Auth endpoint not found.' });
+  });
   app.use('/api/workflows', workflowRoutes);
   app.use('/api', seedRoutes);
 
