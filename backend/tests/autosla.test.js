@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { calculateSlaCredit, evaluatePolicyGate } from '../agent/tools.js';
 import { computeGstCreditBreakdown } from '../agent/gstHelper.js';
-import { planTicketWithGemini, synthesizeReplyWithGemini } from '../agent/geminiService.js';
+import { planTicketWithGemini, synthesizeReplyWithGemini, deterministicPlan } from '../agent/geminiService.js';
 import { signUserToken, requireAuth, requireRole } from '../middleware/auth.js';
 import { STRICT_EMAIL_REGEX } from '../models/User.js';
 import { loginSchema, registerSchema } from '../routes/authRoutes.js';
@@ -317,4 +317,19 @@ test('requireRole(admin): allows admin and blocks manager/employee with 403', ()
     assert.equal(blockedNext, false);
     assert.equal(res.statusCode, 403);
   }
+});
+
+test('deterministicPlan: extracts Settlement-Engine, Dispatch-API, and hyphenated services accurately', () => {
+  assert.equal(
+    deterministicPlan({ claimText: 'Our Settlement-Engine stalled for 140 minutes.' }).extractedService,
+    'Settlement-Engine'
+  );
+  assert.equal(
+    deterministicPlan({ claimText: 'Dispatch-API had zero downtime reports.' }).extractedService,
+    'Dispatch-API'
+  );
+  assert.equal(
+    deterministicPlan({ claimText: 'Custom Ledger-Worker experienced elevated latency.' }).extractedService,
+    'Ledger-Worker'
+  );
 });

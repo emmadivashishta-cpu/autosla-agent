@@ -230,7 +230,13 @@ export async function applyBillingCredit(accountId, ticketNumber, amountInr, opt
     };
   }
 
+  const accountExists = await Account.exists({ accountId });
+  if (!accountExists) {
+    throw new Error(`Account '${accountId}' not found while applying billing credit.`);
+  }
+
   const telemetryLogIds = Array.isArray(options.telemetryLogIds) ? options.telemetryLogIds : [];
+  let telemetryMarked = false;
 
   if (telemetryLogIds.length > 0) {
     const alreadySettled = await TelemetryLog.find({
@@ -261,41 +267,66 @@ export async function applyBillingCredit(accountId, ticketNumber, amountInr, opt
     );
 
     if (claimRes.modifiedCount !== telemetryLogIds.length) {
+      if (claimRes.modifiedCount > 0) {
+        await TelemetryLog.updateMany(
+          { _id: { $in: telemetryLogIds }, creditedWorkflowId: ticketNumber },
+          { $set: { settled: false, settledAt: null, creditedWorkflowId: null } }
+        );
+      }
       const err = new Error(
         'One or more underlying telemetry incidents were settled concurrently by another workflow.'
       );
       err.statusCode = 409;
       throw err;
     }
+    telemetryMarked = true;
   }
 
   const amount = Math.max(0, Number(Number(amountInr || 0).toFixed(2)));
-  const ledgerId = `LDG-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+  const suffix = `${String(Date.now()).slice(-2)}${Math.floor(10 + Math.random() * 90)}`;
+  const ledgerId = `LDG-${new Date().getFullYear()}-${suffix}`;
   const approvedBy = options.approvedBy || 'AUTONOMOUS_AGENT';
 
-  const updatedAccount = await Account.findOneAndUpdate(
-    { accountId },
-    {
-      $inc: {
-        accountCreditBalance: amount,
-        recentClaimsCount90d: 1,
+  let updatedAccount;
+  try {
+    updatedAccount = await Account.findOneAndUpdate(
+      { accountId },
+      {
+        $inc: {
+          accountCreditBalance: amount,
+          recentClaimsCount90d: 1,
+        },
       },
-    },
-    { new: true }
-  ).lean();
+      { new: true }
+    ).lean();
 
-  if (!updatedAccount) {
-    throw new Error(`Account '${accountId}' not found while applying billing credit.`);
+    if (!updatedAccount) {
+      throw new Error(`Account '${accountId}' not found while applying billing credit.`);
+    }
+
+    await CreditLedger.create({
+      ledgerId,
+      accountId,
+      ticketNumber,
+      telemetryLogIds,
+      amountInr: amount,
+      approvedBy,
+    });
+  } catch (err) {
+    if (telemetryMarked) {
+      await TelemetryLog.updateMany(
+        { _id: { $in: telemetryLogIds }, creditedWorkflowId: ticketNumber },
+        { $set: { settled: false, settledAt: null, creditedWorkflowId: null } }
+      ).catch(() => {});
+    }
+    if (updatedAccount) {
+      await Account.findOneAndUpdate(
+        { accountId },
+        { $inc: { accountCreditBalance: -amount, recentClaimsCount90d: -1 } }
+      ).catch(() => {});
+    }
+    throw err;
   }
-
-  await CreditLedger.create({
-    ledgerId,
-    accountId,
-    ticketNumber,
-    telemetryLogIds,
-    amountInr: amount,
-    approvedBy,
-  });
 
   return {
     applied: true,

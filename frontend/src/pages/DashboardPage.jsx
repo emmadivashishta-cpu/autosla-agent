@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import apiClient from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import Navbar from '../components/Navbar.jsx';
@@ -29,15 +29,21 @@ export default function DashboardPage() {
   const [selectedWorkflow, setSelectedWorkflow] = useState(null);
   const [teamModalOpen, setTeamModalOpen] = useState(false);
   const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
 
   const showToast = useCallback((type, message) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToast({ type, message });
-    setTimeout(() => setToast(null), 4000);
+    toastTimerRef.current = setTimeout(() => setToast(null), 4500);
+  }, []);
+
+  useEffect(() => () => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
   }, []);
 
   const loadDashboard = useCallback(async () => {
     try {
-      const [wfRes, metricsRes, accountsRes, ledgerRes] = await Promise.all([
+      const results = await Promise.allSettled([
         apiClient.get('/workflows', {
           params: {
             status: statusFilter,
@@ -49,14 +55,38 @@ export default function DashboardPage() {
         apiClient.get('/ledger'),
       ]);
 
-      setWorkflows(wfRes.data.workflows || []);
-      setMetrics(metricsRes.data.metrics || null);
-      setAnalytics(metricsRes.data.analytics || null);
-      setAccounts(accountsRes.data.accounts || []);
-      setTelemetryLogs(accountsRes.data.telemetryLogs || []);
-      setLedgerEntries(ledgerRes.data.ledgerEntries || []);
-    } catch (err) {
-      showToast('error', err.response?.data?.error || 'Failed to load dashboard data.');
+      const [wfSettled, metricsSettled, accountsSettled, ledgerSettled] = results;
+      const errors = [];
+
+      if (wfSettled.status === 'fulfilled') {
+        setWorkflows(wfSettled.value.data.workflows || []);
+      } else {
+        errors.push(wfSettled.reason?.response?.data?.error || 'Failed to load workflows.');
+      }
+
+      if (metricsSettled.status === 'fulfilled') {
+        setMetrics(metricsSettled.value.data.metrics || null);
+        setAnalytics(metricsSettled.value.data.analytics || null);
+      } else {
+        errors.push(metricsSettled.reason?.response?.data?.error || 'Failed to load metrics.');
+      }
+
+      if (accountsSettled.status === 'fulfilled') {
+        setAccounts(accountsSettled.value.data.accounts || []);
+        setTelemetryLogs(accountsSettled.value.data.telemetryLogs || []);
+      } else {
+        errors.push(accountsSettled.reason?.response?.data?.error || 'Failed to load accounts.');
+      }
+
+      if (ledgerSettled.status === 'fulfilled') {
+        setLedgerEntries(ledgerSettled.value.data.ledgerEntries || []);
+      } else {
+        errors.push(ledgerSettled.reason?.response?.data?.error || 'Failed to load credit ledger.');
+      }
+
+      if (errors.length > 0) {
+        showToast('error', errors[0]);
+      }
     } finally {
       setLoading(false);
     }
@@ -74,8 +104,10 @@ export default function DashboardPage() {
       setSelectedWorkflow(created);
       showToast('success', `${created.ticketId} processed -> ${created.status}`);
       await loadDashboard();
+      return true;
     } catch (err) {
       showToast('error', err.response?.data?.error || 'Failed to execute workflow.');
+      return false;
     } finally {
       setSubmitting(false);
     }
@@ -205,6 +237,7 @@ export default function DashboardPage() {
 
         <AnalyticsAndTelemetryPanel
           telemetryLogs={telemetryLogs}
+          accounts={accounts}
           analytics={analytics}
           loading={loading}
         />

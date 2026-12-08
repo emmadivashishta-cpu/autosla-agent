@@ -14,11 +14,21 @@ const GUARDRAIL_LABELS = [
 
 export default function AnalyticsAndTelemetryPanel({
   telemetryLogs = [],
+  accounts = [],
   analytics = null,
   loading = false,
 }) {
   const [activeTab, setActiveTab] = useState('telemetry');
   const [logSearch, setLogSearch] = useState('');
+
+  const slaAllowanceByAccount = useMemo(() => {
+    const map = {};
+    for (const acc of accounts) {
+      const sla = Number(acc.slaGuaranteePercent ?? 99.9);
+      map[acc.accountId] = Number((43200 * (1 - sla / 100)).toFixed(2));
+    }
+    return map;
+  }, [accounts]);
 
   const filteredLogs = useMemo(() => {
     const q = logSearch.trim().toLowerCase();
@@ -123,7 +133,9 @@ export default function AnalyticsAndTelemetryPanel({
                     <td className="py-3 px-4 whitespace-nowrap">
                       <span
                         className={`font-semibold ${
-                          log.downtimeMinutes > 43.2 ? 'text-amber-300' : 'text-slate-300'
+                          log.downtimeMinutes > (slaAllowanceByAccount[log.accountId] ?? 43.2)
+                            ? 'text-amber-300'
+                            : 'text-slate-300'
                         }`}
                       >
                         {log.downtimeMinutes} min
@@ -218,7 +230,7 @@ export default function AnalyticsAndTelemetryPanel({
                 <p className="text-xs text-slate-500">No service telemetry logged yet.</p>
               ) : (
                 <div className="space-y-2">
-                  {byService.slice(0, 4).map((svc) => (
+                  {byService.map((svc) => (
                     <div
                       key={svc.service}
                       className="flex items-center justify-between rounded-lg bg-slate-950 border border-slate-800 px-3 py-2 text-xs"

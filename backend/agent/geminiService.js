@@ -74,10 +74,16 @@ export function deterministicPlan({ claimText }) {
 
   let extractedService = 'UNKNOWN';
   if (lower.includes('api-gateway') || lower.includes('api gateway')) extractedService = 'API-Gateway';
+  else if (lower.includes('settlement-engine') || lower.includes('settlement engine')) extractedService = 'Settlement-Engine';
+  else if (lower.includes('dispatch-api') || lower.includes('dispatch api')) extractedService = 'Dispatch-API';
   else if (lower.includes('auth-service') || lower.includes('auth service')) extractedService = 'Auth-Service';
   else if (lower.includes('checkout')) extractedService = 'Checkout-Engine';
   else if (lower.includes('upi') || lower.includes('payment')) extractedService = 'Payment-Switch';
   else if (lower.includes('billing')) extractedService = 'Billing-Core';
+  else {
+    const hyphenated = String(claimText || '').match(/\b([A-Za-z]{2,20}-[A-Za-z]{2,20})\b/);
+    if (hyphenated) extractedService = hyphenated[1];
+  }
 
   let sentiment = 'CALM';
   if (
@@ -123,7 +129,7 @@ export function deterministicPlan({ claimText }) {
       '1. Query Account & TelemetryLog for service outage verification',
       '2. Compute deterministic 99.9% SLA credit entitlement (INR)',
       '3. Synthesize findings & draft customer reply',
-      '4. Evaluate 6 deterministic escalation guardrails (cap: ₹10,000)',
+      '4. Evaluate 7 deterministic escalation guardrails (cap: ₹10,000)',
       '5. Execute applyBillingCredit or pause at Human Approval Gate',
     ],
   };
@@ -280,13 +286,15 @@ export async function synthesizeReplyWithGemini(context, options = {}) {
     options,
   });
 
+  const fallbackSync = deterministicSynthesis(context);
   return {
-    reasoningSummary: String(res.data.reasoningSummary || ''),
+    reasoningSummary: String(res.data.reasoningSummary || '').trim() || fallbackSync.reasoningSummary,
     confidenceScore: Math.max(
       0,
       Math.min(1, Number(res.data.confidenceScore ?? context.plan.confidenceScore))
     ),
-    draftedCustomerReply: String(res.data.draftedCustomerReply || ''),
+    draftedCustomerReply:
+      String(res.data.draftedCustomerReply || '').trim() || fallbackSync.draftedCustomerReply,
     modelUsed: res.modelUsed,
     fallbackTriggered: res.fallbackTriggered,
     fallbackReason: res.fallbackReason,

@@ -214,11 +214,12 @@ export default function AgentTraceDrawer({
                           type="button"
                           onClick={() => {
                             const g = workflow.gstBreakdown;
+                            const company = workflow.account?.companyName || workflow.accountId;
                             const txt = [
                               'TAX CREDIT NOTE (INDIAN B2B GST)',
                               `Credit Note / Ledger ID: ${workflow.ledgerId || workflow.ticketId}`,
                               `Ticket: ${workflow.ticketId}`,
-                              `Account: ${workflow.accountName || workflow.accountId} (${workflow.accountId})`,
+                              `Account: ${company} (${workflow.accountId})`,
                               `SAC Code: ${g.sacCode || '998314'}`,
                               `Taxable Value: INR ${Number(g.taxableBaseInr || 0).toFixed(2)}`,
                               `CGST (9%): INR ${Number(g.cgst9PercentInr || 0).toFixed(2)}`,
@@ -242,7 +243,51 @@ export default function AgentTraceDrawer({
                         </button>
                         <button
                           type="button"
-                          onClick={() => window.print()}
+                          onClick={() => {
+                            const g = workflow.gstBreakdown;
+                            const company = workflow.account?.companyName || workflow.accountId;
+                            const esc = (s) =>
+                              String(s ?? '')
+                                .replace(/&/g, '&amp;')
+                                .replace(/</g, '&lt;')
+                                .replace(/>/g, '&gt;');
+                            const html = `<!doctype html><html><head><title>GST Credit Note - ${esc(workflow.ticketId)}</title>
+                              <style>body{font-family:Arial,sans-serif;color:#0f172a;padding:32px;max-width:680px;margin:0 auto}
+                              h1{font-size:20px;margin:0 0 4px} .sub{color:#475569;font-size:12px;margin-bottom:24px}
+                              table{width:100%;border-collapse:collapse;margin:16px 0} td,th{border:1px solid #cbd5e1;padding:8px 12px;font-size:13px;text-align:left}
+                              th{background:#f1f5f9} .right{text-align:right;font-family:monospace} .total{font-weight:bold;background:#ecfdf5}</style></head>
+                              <body>
+                                <h1>TAX CREDIT NOTE (INDIAN B2B GST)</h1>
+                                <div class="sub">AutoSLA Autonomous Billing Settlement • SAC ${esc(g.sacCode || '998314')}</div>
+                                <p><strong>Ledger / Note ID:</strong> ${esc(workflow.ledgerId || workflow.ticketId)}<br/>
+                                <strong>Ticket:</strong> ${esc(workflow.ticketId)}<br/>
+                                <strong>Customer:</strong> ${esc(company)} (${esc(workflow.accountId)})<br/>
+                                <strong>Settlement Note:</strong> ${esc(workflow.overrideReason || 'Standard Policy Settlement')}</p>
+                                <table>
+                                  <thead><tr><th>Particulars</th><th class="right">Amount (INR)</th></tr></thead>
+                                  <tbody>
+                                    <tr><td>Taxable Base Value</td><td class="right">${esc(formatINR(g.taxableBaseInr, { minimumFractionDigits: 2 }))}</td></tr>
+                                    <tr><td>CGST @ 9%</td><td class="right">${esc(formatINR(g.cgst9PercentInr, { minimumFractionDigits: 2 }))}</td></tr>
+                                    <tr><td>SGST @ 9%</td><td class="right">${esc(formatINR(g.sgst9PercentInr, { minimumFractionDigits: 2 }))}</td></tr>
+                                    <tr class="total"><td>Total Credit Issued (18% GST Inclusive)</td><td class="right">${esc(formatINR(g.totalCreditInr, { minimumFractionDigits: 2 }))}</td></tr>
+                                  </tbody>
+                                </table>
+                              </body></html>`;
+                            const iframe = document.createElement('iframe');
+                            iframe.style.position = 'fixed';
+                            iframe.style.right = '0';
+                            iframe.style.bottom = '0';
+                            iframe.style.width = '0';
+                            iframe.style.height = '0';
+                            iframe.style.border = '0';
+                            document.body.appendChild(iframe);
+                            iframe.contentDocument.open();
+                            iframe.contentDocument.write(html);
+                            iframe.contentDocument.close();
+                            iframe.contentWindow.focus();
+                            iframe.contentWindow.print();
+                            setTimeout(() => document.body.removeChild(iframe), 1500);
+                          }}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer"
                         >
                           <Printer className="w-3 h-3" />

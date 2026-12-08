@@ -76,12 +76,14 @@ export default function TicketSimulator({
   async function handleSubmitClaim(e) {
     e.preventDefault();
     if (!accountId || claimText.trim().length < 10) return;
-    await onSimulate({
+    const ok = await onSimulate({
       accountId,
       requestedRefundType,
       claimText: claimText.trim(),
     });
-    setClaimText('');
+    if (ok !== false) {
+      setClaimText('');
+    }
   }
 
   async function handleAddAccount(e) {
@@ -98,15 +100,15 @@ export default function TicketSimulator({
       if (created?.accountId) {
         setAccountId(created.accountId);
         setNewLog((prev) => ({ ...prev, accountId: created.accountId }));
+        setNewAcc({
+          accountId: '',
+          companyName: '',
+          tier: 'STANDARD',
+          monthlyFee: '',
+          slaGuaranteePercent: '99.9',
+        });
+        setShowAccountForm(false);
       }
-      setNewAcc({
-        accountId: '',
-        companyName: '',
-        tier: 'STANDARD',
-        monthlyFee: '',
-        slaGuaranteePercent: '99.9',
-      });
-      setShowAccountForm(false);
     } finally {
       setAccountBusy(false);
     }
@@ -116,21 +118,23 @@ export default function TicketSimulator({
     e.preventDefault();
     setTelemetryBusy(true);
     try {
-      await onCreateTelemetry({
+      const created = await onCreateTelemetry({
         accountId: newLog.accountId || accountId,
         service: newLog.service.trim(),
         downtimeMinutes: Number(newLog.downtimeMinutes || 0),
         verifiedOutage: newLog.verifiedOutage,
         rootCause: newLog.rootCause.trim(),
       });
-      setNewLog({
-        accountId: accountId || '',
-        service: '',
-        downtimeMinutes: '',
-        verifiedOutage: true,
-        rootCause: '',
-      });
-      setShowTelemetryForm(false);
+      if (created) {
+        setNewLog({
+          accountId: accountId || '',
+          service: '',
+          downtimeMinutes: '',
+          verifiedOutage: true,
+          rootCause: '',
+        });
+        setShowTelemetryForm(false);
+      }
     } finally {
       setTelemetryBusy(false);
     }
@@ -316,6 +320,15 @@ export default function TicketSimulator({
               {telemetryBusy ? 'Logging...' : 'Save Incident'}
             </button>
           </div>
+          <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={newLog.verifiedOutage}
+              onChange={(e) => setNewLog((p) => ({ ...p, verifiedOutage: e.target.checked }))}
+              className="rounded border-slate-700 bg-slate-900 text-cyan-500 focus:ring-cyan-500"
+            />
+            Verified platform outage (uncheck to record healthy / unverified telemetry check)
+          </label>
         </form>
       )}
 

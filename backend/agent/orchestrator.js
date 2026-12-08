@@ -11,8 +11,13 @@ import {
 async function generateTicketId() {
   const count = await TicketWorkflow.countDocuments();
   const seq = 1001 + count;
-  const rand = Math.floor(100 + Math.random() * 900);
-  return `TKT-${seq}-${rand}`;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const rand = Math.floor(100 + Math.random() * 900);
+    const candidate = `TKT-${seq + attempt}-${rand}`;
+    const exists = await TicketWorkflow.exists({ ticketId: candidate });
+    if (!exists) return candidate;
+  }
+  return `TKT-${seq}-${String(Date.now()).slice(-4)}`;
 }
 
 export async function runWorkflowPipeline(

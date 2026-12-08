@@ -30,6 +30,12 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
+    const onUnauthorized = () => logout();
+    window.addEventListener('autosla:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('autosla:unauthorized', onUnauthorized);
+  }, [logout]);
+
+  useEffect(() => {
     if (!token) {
       setLoading(false);
       return;

@@ -166,8 +166,8 @@ router.post('/:id/decision', requireRole('manager', 'admin'), async (req, res, n
       approvedCreditAmount,
       overrideReason,
     } = parsed.data;
-    if (editedCustomerReply) {
-      workflow.aiAssessment.draftedCustomerReply = editedCustomerReply;
+    if (typeof editedCustomerReply === 'string' && editedCustomerReply.trim().length > 0) {
+      workflow.aiAssessment.draftedCustomerReply = editedCustomerReply.trim();
     }
 
     if (decision === 'approve') {
