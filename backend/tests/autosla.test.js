@@ -223,3 +223,30 @@ test('Auth validation enforces strict email format and password rules', () => {
     false
   );
 });
+
+test('evaluatePolicyGate: blocks duplicate incident claims (double-dip prevention)', () => {
+  const gate = evaluatePolicyGate({
+    account: { tier: 'STANDARD', recentClaimsCount90d: 1 },
+    sla: { slaBreached: false, downtimeMinutes: 0, allowedDowntime: 43.2, calculatedCredit: 0 },
+    plan: { claimCategory: 'SLA_OUTAGE', sentiment: 'CALM' },
+    confidenceScore: 0.92,
+    requestedRefundType: 'ACCOUNT_CREDIT',
+    claimText: 'Our API-Gateway was down earlier, requesting credit again.',
+    telemetry: {
+      duplicateIncidentDetected: true,
+      alreadySettledIncidentRefs: [
+        {
+          incidentId: 'inc1',
+          service: 'API-Gateway',
+          downtimeMinutes: 65,
+          settledTicketId: 'TKT-1001',
+          settledLedgerId: 'LED-2026-12345',
+        },
+      ],
+    },
+  });
+
+  assert.equal(gate.escalate, true);
+  assert.equal(gate.checks.duplicateIncidentDetected, true);
+  assert.ok(gate.escalationReasons.some((r) => r.includes('Duplicate incident guard') && r.includes('TKT-1001')));
+});

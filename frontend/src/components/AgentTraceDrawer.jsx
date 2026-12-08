@@ -11,11 +11,13 @@ import {
   Copy,
   Lock,
   Loader2,
+  ReceiptText,
 } from 'lucide-react';
 import { StatusBadge, TierBadge, SentimentBadge, PhaseBadge } from './StatusBadge.jsx';
 import { formatINR } from '../utils/currency.js';
 
 const POLICY_RULES = [
+  { key: 'duplicateIncidentDetected', label: 'Duplicate Incident' },
   { key: 'noVerifiedBreachForClaim', label: 'Telemetry Mismatch' },
   { key: 'highValueCredit', label: 'Credit > ₹10,000' },
   { key: 'bankRefundRequested', label: 'Bank Refund (NEFT)' },
@@ -168,10 +170,10 @@ export default function AgentTraceDrawer({
             </div>
           </div>
 
-          {/* 6-Rule Policy & Risk Gate Matrix */}
+          {/* 7-Rule Policy & Risk Gate Matrix */}
           <div className="rounded-lg bg-slate-900/70 border border-slate-800 p-4 space-y-3">
             <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              6 Deterministic Policy & Risk Guardrails
+              Deterministic Policy & Risk Guardrails (7 Rules)
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {POLICY_RULES.map((rule) => {
@@ -202,6 +204,58 @@ export default function AgentTraceDrawer({
                 ))}
               </ul>
             )}
+          </div>
+
+          {/* Incident Deduplication & Credit Ledger Audit */}
+          <div className="rounded-lg bg-slate-900/70 border border-slate-800 p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                <ReceiptText className="w-4 h-4 text-teal-400" />
+                <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Incident Deduplication &amp; Credit Ledger Audit
+                </span>
+              </div>
+              {workflow.ledgerId ? (
+                <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                  Ledger: {workflow.ledgerId}
+                </span>
+              ) : (
+                <span className="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300">
+                  No Ledger Mutation
+                </span>
+              )}
+            </div>
+
+            {workflow.alreadySettledIncidentRefs?.length > 0 && (
+              <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-3 space-y-1.5">
+                <div className="text-xs font-semibold text-amber-300">
+                  Previously Settled Outages Excluded (Double-Dip Prevention)
+                </div>
+                <ul className="space-y-1 text-xs text-amber-100/90">
+                  {workflow.alreadySettledIncidentRefs.map((ref, idx) => (
+                    <li key={idx} className="font-mono text-[11px]">
+                      • {ref.service} ({ref.downtimeMinutes}m) → already credited in{' '}
+                      <strong>{ref.settledTicketId}</strong>
+                      {ref.settledLedgerId ? ` (${ref.settledLedgerId})` : ''}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div className="text-xs text-slate-300">
+              {workflow.ledgerId ? (
+                <span>
+                  Settled <strong>{workflow.linkedIncidentIds?.length || 0}</strong> telemetry incident(s) under
+                  immutable ledger ID <strong className="font-mono text-teal-300">{workflow.ledgerId}</strong>.
+                </span>
+              ) : (
+                <span>
+                  Unsettled telemetry incidents linked to this claim:{' '}
+                  <strong>{workflow.linkedIncidentIds?.length || 0}</strong>
+                </span>
+              )}
+            </div>
           </div>
 
           {/* Synthesis & Drafted Customer Email */}

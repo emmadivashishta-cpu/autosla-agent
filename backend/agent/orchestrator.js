@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { TicketWorkflow } from '../models/TicketWorkflow.js';
 import { planTicketWithGemini, synthesizeReplyWithGemini } from './geminiService.js';
 import {
@@ -17,6 +18,7 @@ export async function runWorkflowPipeline(
   { ticketId: explicitTicketId, submittedBy, accountId, claimText, requestedRefundType },
   options = {}
 ) {
+  const workflowId = new mongoose.Types.ObjectId();
   const ticketId = explicitTicketId || (await generateTicketId());
   const trace = [];
 
@@ -43,8 +45,10 @@ export async function runWorkflowPipeline(
     timestamp: new Date(),
   });
 
-  // Step 2 — Tool 1: queryTelemetryAndAccount
+  // Step 2 — Tool 1: queryTelemetryAndAccount (with settled-incident deduplication)
   const telemetry = await queryTelemetryAndAccount(accountId, plan.extractedService);
+  const linkedIncidentIds = telemetry.unsettledLogs.map((l) => l._id);
+
   trace.push({
     step: 2,
     phase: 'TOOL_CALL',
@@ -57,6 +61,10 @@ export async function runWorkflowPipeline(
       slaGuaranteePercent: telemetry.account.slaGuaranteePercent,
       recentClaimsCount90d: telemetry.account.recentClaimsCount90d,
       servicesChecked: telemetry.servicesChecked,
+      unsettledIncidentCount: telemetry.unsettledLogs.length,
+      alreadySettledCount: telemetry.settledLogs.length,
+      duplicateIncidentDetected: telemetry.duplicateIncidentDetected,
+      alreadySettledIncidentRefs: telemetry.alreadySettledIncidentRefs,
       totalDowntimeMinutes: telemetry.totalDowntimeMinutes,
       verifiedOutage: telemetry.verifiedOutage,
       fallbackTriggered: telemetry.fallbackTriggered,
@@ -109,7 +117,7 @@ export async function runWorkflowPipeline(
     timestamp: new Date(),
   });
 
-  // Step 5 — Deterministic Policy & Risk Gate
+  // Step 5 — Deterministic Policy & Risk Gate (7 rules including duplicate-incident guard)
   const policyGate = evaluatePolicyGate({
     account: telemetry.account,
     sla,
@@ -117,6 +125,7 @@ export async function runWorkflowPipeline(
     confidenceScore: synthesis.confidenceScore,
     requestedRefundType,
     claimText,
+    telemetry,
   });
   trace.push({
     step: 5,
@@ -130,6 +139,7 @@ export async function runWorkflowPipeline(
       confidenceScore: synthesis.confidenceScore,
       recentClaimsCount90d: telemetry.account.recentClaimsCount90d,
       slaBreached: sla.slaBreached,
+      duplicateIncidentDetected: telemetry.duplicateIncidentDetected,
     },
     output: policyGate,
     timestamp: new Date(),
@@ -137,14 +147,28 @@ export async function runWorkflowPipeline(
 
   // Step 6 — Tool 3: applyBillingCredit OR pause at HUMAN_GATE
   let finalStatus = 'PENDING_APPROVAL';
+  let ledgerId = null;
+
   if (!policyGate.escalate) {
-    const ledgerUpdate = await applyBillingCredit(accountId, ticketId, sla.calculatedCredit);
+    const ledgerUpdate = await applyBillingCredit(accountId, ticketId, sla.calculatedCredit, {
+      workflowRef: workflowId,
+      incidentIds: linkedIncidentIds,
+      refundType: requestedRefundType,
+      approvalMode: 'AUTO_APPROVED',
+      approvedBy: 'AutoSLA Autonomous Agent',
+    });
     finalStatus = 'AUTO_APPROVED';
+    ledgerId = ledgerUpdate.ledgerId;
     trace.push({
       step: 6,
       phase: 'TOOL_CALL',
       toolName: 'applyBillingCredit',
-      input: { accountId, ticketId, creditAmount: sla.calculatedCredit },
+      input: {
+        accountId,
+        ticketId,
+        creditAmount: sla.calculatedCredit,
+        incidentIds: linkedIncidentIds.map(String),
+      },
       output: ledgerUpdate,
       timestamp: new Date(),
     });
@@ -164,11 +188,15 @@ export async function runWorkflowPipeline(
   }
 
   const workflow = await TicketWorkflow.create({
+    _id: workflowId,
     ticketId,
     submittedBy,
     accountId,
     claimText,
     requestedRefundType,
+    ledgerId,
+    linkedIncidentIds,
+    alreadySettledIncidentRefs: telemetry.alreadySettledIncidentRefs,
     aiAssessment: {
       claimCategory: plan.claimCategory,
       extractedService: plan.extractedService,
@@ -181,6 +209,7 @@ export async function runWorkflowPipeline(
       draftedCustomerReply: synthesis.draftedCustomerReply,
       modelUsed: synthesis.modelUsed || plan.modelUsed,
       fallbackTriggered: Boolean(plan.fallbackTriggered || synthesis.fallbackTriggered),
+      duplicateIncidentDetected: Boolean(policyGate.checks.duplicateIncidentDetected),
     },
     status: finalStatus,
     agentTrace: trace,

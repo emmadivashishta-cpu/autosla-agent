@@ -3,6 +3,7 @@ import { User } from './models/User.js';
 import { Account } from './models/Account.js';
 import { TelemetryLog } from './models/TelemetryLog.js';
 import { TicketWorkflow } from './models/TicketWorkflow.js';
+import { CreditLedger } from './models/CreditLedger.js';
 
 export const ADMIN_ACCOUNT = {
   name: 'Emmadi Vashishta',
@@ -42,6 +43,7 @@ export async function seedDatabase({ force = false } = {}) {
 
   if (force) {
     await Promise.all([
+      CreditLedger.deleteMany({}),
       TicketWorkflow.deleteMany({}),
       TelemetryLog.deleteMany({}),
       Account.deleteMany({}),

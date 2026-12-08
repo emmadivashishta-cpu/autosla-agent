@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { TicketWorkflow } from '../models/TicketWorkflow.js';
 import { Account } from '../models/Account.js';
 import { TelemetryLog } from '../models/TelemetryLog.js';
+import { CreditLedger } from '../models/CreditLedger.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { runWorkflowPipeline } from '../agent/orchestrator.js';
 import { applyBillingCredit } from '../agent/tools.js';
@@ -88,12 +89,13 @@ router.get('/:id', async (req, res, next) => {
       return res.status(404).json({ error: 'Ticket workflow not found.' });
     }
 
-    const [account, telemetryLogs] = await Promise.all([
+    const [account, telemetryLogs, ledgerEntry] = await Promise.all([
       Account.findOne({ accountId: workflow.accountId }).lean(),
       TelemetryLog.find({ accountId: workflow.accountId }).sort({ incidentStart: -1 }).lean(),
+      CreditLedger.findOne({ ticketId: workflow.ticketId }).lean(),
     ]);
 
-    return res.json({ workflow, account, telemetryLogs });
+    return res.json({ workflow, account, telemetryLogs, ledgerEntry });
   } catch (err) {
     return next(err);
   }
@@ -164,10 +166,18 @@ router.post('/:id/decision', requireRole('manager', 'admin'), async (req, res, n
       const ledgerResult = await applyBillingCredit(
         workflow.accountId,
         workflow.ticketId,
-        creditAmount
+        creditAmount,
+        {
+          workflowRef: workflow._id,
+          incidentIds: workflow.linkedIncidentIds || [],
+          refundType: workflow.requestedRefundType,
+          approvalMode: 'APPROVED_BY_HUMAN',
+          approvedBy: `${req.user.name} (${req.user.email})`,
+        }
       );
 
       workflow.status = 'APPROVED_BY_HUMAN';
+      workflow.ledgerId = ledgerResult.ledgerId;
       workflow.aiAssessment.decision = 'APPROVED_BY_HUMAN';
       workflow.reviewedBy = req.user.id;
       workflow.reviewNotes = reviewNotes || 'Approved by manager after human gate review.';

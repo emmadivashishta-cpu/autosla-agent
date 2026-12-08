@@ -6,6 +6,7 @@ import KpiCards from '../components/KpiCards.jsx';
 import TicketSimulator from '../components/TicketSimulator.jsx';
 import WorkflowTable from '../components/WorkflowTable.jsx';
 import AgentTraceDrawer from '../components/AgentTraceDrawer.jsx';
+import CreditLedgerTable from '../components/CreditLedgerTable.jsx';
 
 export default function DashboardPage() {
   const { user, canApprove } = useAuth();
@@ -13,6 +14,7 @@ export default function DashboardPage() {
   const [workflows, setWorkflows] = useState([]);
   const [metrics, setMetrics] = useState(null);
   const [accounts, setAccounts] = useState([]);
+  const [ledgerEntries, setLedgerEntries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
@@ -29,7 +31,7 @@ export default function DashboardPage() {
 
   const loadDashboard = useCallback(async () => {
     try {
-      const [wfRes, metricsRes, accountsRes] = await Promise.all([
+      const [wfRes, metricsRes, accountsRes, ledgerRes] = await Promise.all([
         apiClient.get('/workflows', {
           params: {
             status: statusFilter,
@@ -38,11 +40,13 @@ export default function DashboardPage() {
         }),
         apiClient.get('/metrics'),
         apiClient.get('/accounts'),
+        apiClient.get('/ledger'),
       ]);
 
       setWorkflows(wfRes.data.workflows || []);
       setMetrics(metricsRes.data.metrics || null);
       setAccounts(accountsRes.data.accounts || []);
+      setLedgerEntries(ledgerRes.data.ledgerEntries || []);
     } catch (err) {
       showToast('error', err.response?.data?.error || 'Failed to load dashboard data.');
     } finally {
@@ -156,6 +160,8 @@ export default function DashboardPage() {
           selectedWorkflowId={selectedWorkflow?._id}
           onSelectWorkflow={setSelectedWorkflow}
         />
+
+        <CreditLedgerTable ledgerEntries={ledgerEntries} loading={loading} />
       </main>
 
       <AgentTraceDrawer

@@ -166,11 +166,22 @@ export default function WorkflowTable({
                         {formatINR(ai.calculatedCredit ?? 0, { minimumFractionDigits: 2 })}
                       </div>
                       <div className="text-[11px] text-slate-400">
-                        {wf.requestedRefundType === 'BANK_REFUND' ? 'Bank Refund (NEFT)' : 'Credit Note'}
+                        {wf.ledgerId ? (
+                          <span className="font-mono text-emerald-300">{wf.ledgerId}</span>
+                        ) : wf.requestedRefundType === 'BANK_REFUND' ? (
+                          'Bank Refund (NEFT)'
+                        ) : (
+                          'Credit Note'
+                        )}
                       </div>
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap">
-                      {escalationCount > 0 ? (
+                      {ai.duplicateIncidentDetected ? (
+                        <span className="inline-flex items-center gap-1 text-xs text-rose-300">
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          Double-Dip ({escalationCount})
+                        </span>
+                      ) : escalationCount > 0 ? (
                         <span className="inline-flex items-center gap-1 text-xs text-amber-300">
                           <ShieldAlert className="w-3.5 h-3.5" />
                           {escalationCount} rule{escalationCount > 1 ? 's' : ''}

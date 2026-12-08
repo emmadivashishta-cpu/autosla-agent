@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { Account } from '../models/Account.js';
 import { TelemetryLog } from '../models/TelemetryLog.js';
 import { TicketWorkflow } from '../models/TicketWorkflow.js';
+import { CreditLedger } from '../models/CreditLedger.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { seedDatabase } from '../seed.js';
 
@@ -132,6 +133,15 @@ router.get('/metrics', async (req, res, next) => {
         totalCreditsIssued,
       },
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/ledger', async (req, res, next) => {
+  try {
+    const ledgerEntries = await CreditLedger.find({}).sort({ createdAt: -1 }).lean();
+    res.json({ ledgerEntries });
   } catch (err) {
     next(err);
   }
