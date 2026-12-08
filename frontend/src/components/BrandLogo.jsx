@@ -99,12 +99,6 @@ export default function BrandLogo({ size = 'md', showSubtitle = false, animated 
               SLA
             </span>
           </span>
-          {size !== 'lg' && (
-            <span className="hidden sm:inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-500/10 text-cyan-300 border border-cyan-500/25">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              Live Agent
-            </span>
-          )}
         </div>
         {showSubtitle && (
           <p className="text-xs text-slate-400 hidden md:block mt-0.5">

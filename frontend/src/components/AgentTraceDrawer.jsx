@@ -312,7 +312,7 @@ export default function AgentTraceDrawer({
               <>
                 <input
                   type="text"
-                  placeholder="Enter manager review notes (e.g. Verified Mumbai ap-south-1 SLA outage)..."
+                  placeholder="Add review notes for this decision..."
                   value={reviewNotes}
                   onChange={(e) => setReviewNotes(e.target.value)}
                   className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
@@ -342,9 +342,8 @@ export default function AgentTraceDrawer({
               <div className="flex items-center gap-2 text-xs text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2.5">
                 <Lock className="w-4 h-4 text-amber-400 shrink-0" />
                 <span>
-                  Human Approval Gate locked for <strong className="capitalize">{userRole}</strong>. Use the{' '}
-                  <strong>Quick Role</strong> switcher in the navbar to switch to <strong>Manager</strong> or{' '}
-                  <strong>Admin</strong>.
+                  Human Approval Gate requires <strong>Manager</strong> or <strong>Admin</strong> permissions
+                  (current role: <strong className="capitalize">{userRole}</strong>).
                 </span>
               </div>
             )}

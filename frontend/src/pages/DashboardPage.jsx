@@ -16,7 +16,6 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
-  const [reseeding, setReseeding] = useState(false);
 
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -70,6 +69,33 @@ export default function DashboardPage() {
     }
   }
 
+  async function handleCreateAccount(payload) {
+    try {
+      const res = await apiClient.post('/accounts', payload);
+      showToast('success', `Account ${res.data.account.accountId} added.`);
+      await loadDashboard();
+      return res.data.account;
+    } catch (err) {
+      showToast('error', err.response?.data?.error || 'Failed to create account.');
+      return null;
+    }
+  }
+
+  async function handleCreateTelemetry(payload) {
+    try {
+      const res = await apiClient.post('/telemetry', payload);
+      showToast(
+        'success',
+        `Logged ${res.data.telemetryLog.downtimeMinutes}m incident for ${res.data.telemetryLog.service}.`
+      );
+      await loadDashboard();
+      return res.data.telemetryLog;
+    } catch (err) {
+      showToast('error', err.response?.data?.error || 'Failed to log telemetry incident.');
+      return null;
+    }
+  }
+
   async function handleDecision(workflowId, decision, reviewNotes, editedCustomerReply) {
     setActionLoading(true);
     try {
@@ -92,28 +118,9 @@ export default function DashboardPage() {
     }
   }
 
-  async function handleReseed() {
-    setReseeding(true);
-    try {
-      await apiClient.post('/seed');
-      setSelectedWorkflow(null);
-      showToast('success', 'Demo database reset cleanly (ACC-101, ACC-202, ACC-303).');
-      await loadDashboard();
-    } catch (err) {
-      showToast('error', err.response?.data?.error || 'Database reseed failed.');
-    } finally {
-      setReseeding(false);
-    }
-  }
-
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
-      <Navbar
-        onReseed={handleReseed}
-        reseeding={reseeding}
-        onRoleSwitch={(u) => showToast('success', `Authenticated as ${u.role.toUpperCase()} (${u.email})`)}
-        onRoleError={(msg) => showToast('error', msg)}
-      />
+      <Navbar />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
         {toast && (
@@ -128,17 +135,19 @@ export default function DashboardPage() {
           </div>
         )}
 
-        <KpiCards metrics={metrics} loading={loading || reseeding} />
+        <KpiCards metrics={metrics} loading={loading} />
 
         <TicketSimulator
           accounts={accounts}
           onSimulate={handleSimulateTicket}
+          onCreateAccount={handleCreateAccount}
+          onCreateTelemetry={handleCreateTelemetry}
           submitting={submitting}
         />
 
         <WorkflowTable
           workflows={workflows}
-          loading={loading || reseeding}
+          loading={loading}
           pendingCount={metrics?.pendingApprovalCount ?? 0}
           statusFilter={statusFilter}
           onStatusFilterChange={setStatusFilter}

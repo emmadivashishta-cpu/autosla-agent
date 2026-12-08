@@ -1,25 +1,20 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, Loader2, AlertCircle, Lock, Mail, User } from 'lucide-react';
+import { Eye, EyeOff, Loader2, AlertCircle, Lock, Mail, User, Briefcase } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import BrandLogo from '../components/BrandLogo.jsx';
 
 const STRICT_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const DEMO_ROLES = [
-  { role: 'employee', label: 'Employee' },
-  { role: 'manager', label: 'Manager' },
-  { role: 'admin', label: 'Admin' },
-];
-
 export default function LoginPage() {
-  const { login, register, switchDemoRole } = useAuth();
+  const { login, register } = useAuth();
   const navigate = useNavigate();
 
   const [mode, setMode] = useState('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [role, setRole] = useState('employee');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -29,6 +24,7 @@ export default function LoginPage() {
     setName('');
     setEmail('');
     setPassword('');
+    setRole('employee');
     setShowPassword(false);
     setError('');
   }
@@ -61,7 +57,7 @@ export default function LoginPage() {
     setBusy(true);
     try {
       if (mode === 'register') {
-        await register(name, trimmedEmail, password);
+        await register(name, trimmedEmail, password, role);
       } else {
         await login(trimmedEmail, password);
       }
@@ -76,26 +72,11 @@ export default function LoginPage() {
     }
   }
 
-  async function handleDemoRole(role) {
-    setError('');
-    setBusy(true);
-    try {
-      await switchDemoRole(role);
-      navigate('/', { replace: true });
-    } catch (err) {
-      setError(err.response?.data?.error || 'Demo sign-in failed. Please try again.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <div className="min-h-screen bg-slate-950 relative flex items-center justify-center px-4 py-10 overflow-hidden">
-      {/* Subtle ambient background glow */}
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(99,102,241,0.14),_transparent_55%)]" />
 
       <div className="relative w-full max-w-md space-y-6">
-        {/* Clean Brand Header */}
         <div className="flex flex-col items-center text-center space-y-2">
           <BrandLogo size="md" />
           <p className="text-sm text-slate-400 max-w-sm">
@@ -103,7 +84,6 @@ export default function LoginPage() {
           </p>
         </div>
 
-        {/* Single Focused Auth Card */}
         <div className="rounded-2xl bg-slate-900/85 border border-slate-800/90 p-6 sm:p-7 shadow-2xl backdrop-blur">
           <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-950 border border-slate-800 mb-6">
             <button
@@ -136,8 +116,8 @@ export default function LoginPage() {
             </h1>
             <p className="text-xs text-slate-400 mt-1">
               {mode === 'login'
-                ? 'Sign in with your email and password to access the operations console.'
-                : 'Register with any valid email address to start submitting and tracking SLA claims.'}
+                ? 'Sign in with your registered email and password.'
+                : 'Register with your email and password to access AutoSLA.'}
             </p>
           </div>
 
@@ -153,21 +133,38 @@ export default function LoginPage() {
 
           <form onSubmit={handleFormSubmit} noValidate autoComplete="off" className="space-y-4">
             {mode === 'register' && (
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">Full Name</label>
-                <div className="relative">
-                  <User className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    name="full_name"
-                    autoComplete="name"
-                    placeholder="Enter your full name"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    className="w-full rounded-xl bg-slate-950 border border-slate-700/90 pl-9 pr-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition"
-                  />
+              <>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">Full Name</label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      name="full_name"
+                      autoComplete="name"
+                      placeholder="Enter your full name"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      className="w-full rounded-xl bg-slate-950 border border-slate-700/90 pl-9 pr-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition"
+                    />
+                  </div>
                 </div>
-              </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">Workspace Role</label>
+                  <div className="relative">
+                    <Briefcase className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <select
+                      value={role}
+                      onChange={(e) => setRole(e.target.value)}
+                      className="w-full rounded-xl bg-slate-950 border border-slate-700/90 pl-9 pr-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500 transition"
+                    >
+                      <option value="employee">Employee — Submit &amp; Track SLA Claims</option>
+                      <option value="manager">Manager — Review &amp; Approve Escalations</option>
+                    </select>
+                  </div>
+                </div>
+              </>
             )}
 
             <div>
@@ -219,26 +216,6 @@ export default function LoginPage() {
               {mode === 'login' ? 'Sign In' : 'Create Account'}
             </button>
           </form>
-
-          {/* Compact Demo Access Strip */}
-          <div className="mt-6 pt-5 border-t border-slate-800/80">
-            <div className="text-[11px] font-medium text-slate-400 text-center mb-3">
-              Or preview instantly with a demo workspace role
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              {DEMO_ROLES.map((item) => (
-                <button
-                  key={item.role}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => handleDemoRole(item.role)}
-                  className="py-2 px-3 rounded-lg bg-slate-950 hover:bg-slate-800/80 border border-slate-800 hover:border-indigo-500/40 text-xs font-medium text-slate-300 hover:text-white transition disabled:opacity-50 cursor-pointer"
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
       </div>
     </div>

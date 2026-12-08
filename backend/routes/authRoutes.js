@@ -15,6 +15,7 @@ export const registerSchema = z.object({
   name: z.string().trim().min(2, 'Name must be at least 2 characters.').max(80),
   email: z.string().trim().regex(STRICT_EMAIL_REGEX, 'Please enter a valid email address.'),
   password: z.string().min(8, 'Password must be at least 8 characters.').max(128),
+  role: z.enum(['employee', 'manager']).optional().default('employee'),
 });
 
 function formatUser(user) {
@@ -73,7 +74,7 @@ router.post('/register', async (req, res, next) => {
       name: parsed.data.name,
       email: emailNormalized,
       passwordHash,
-      role: 'employee',
+      role: parsed.data.role,
     });
 
     const token = signUserToken(user);

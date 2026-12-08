@@ -3,21 +3,6 @@ import apiClient, { TOKEN_STORAGE_KEY, USER_STORAGE_KEY } from '../api/client.js
 
 const AuthContext = createContext(null);
 
-const DEMO_ROLE_CREDENTIALS = {
-  employee: {
-    email: 'employee@autosla.dev',
-    password: 'Demo@AutoSLA2026',
-  },
-  manager: {
-    email: 'manager@autosla.dev',
-    password: 'Demo@AutoSLA2026',
-  },
-  admin: {
-    email: 'emmadivashishta@gmail.com',
-    password: 'Vashi@AutoSLA2026',
-  },
-};
-
 export function AuthProvider({ children }) {
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_STORAGE_KEY));
   const [user, setUser] = useState(() => {
@@ -83,27 +68,17 @@ export function AuthProvider({ children }) {
   );
 
   const register = useCallback(
-    async (name, email, password) => {
+    async (name, email, password, role = 'employee') => {
       const res = await apiClient.post('/auth/register', {
         name: String(name || '').trim(),
         email: String(email || '').trim(),
         password: String(password || ''),
+        role,
       });
       persistSession(res.data.token, res.data.user);
       return res.data.user;
     },
     [persistSession]
-  );
-
-  const switchDemoRole = useCallback(
-    async (role) => {
-      const creds = DEMO_ROLE_CREDENTIALS[role];
-      if (!creds) {
-        throw new Error(`Unsupported demo role '${role}'.`);
-      }
-      return login(creds.email, creds.password);
-    },
-    [login]
   );
 
   const canApprove = user?.role === 'manager' || user?.role === 'admin';
@@ -119,7 +94,6 @@ export function AuthProvider({ children }) {
         isAdmin,
         login,
         register,
-        switchDemoRole,
         logout,
       }}
     >
