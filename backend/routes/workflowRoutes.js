@@ -1,0 +1,230 @@
+import { Router } from 'express';
+import mongoose from 'mongoose';
+import { z } from 'zod';
+import { TicketWorkflow } from '../models/TicketWorkflow.js';
+import { Account } from '../models/Account.js';
+import { TelemetryLog } from '../models/TelemetryLog.js';
+import { requireAuth, requireRole } from '../middleware/auth.js';
+import { runWorkflowPipeline } from '../agent/orchestrator.js';
+import { applyBillingCredit } from '../agent/tools.js';
+
+const router = Router();
+
+const createWorkflowSchema = z.object({
+  accountId: z.string().trim().min(2),
+  claimText: z.string().trim().min(10).max(4000),
+  requestedRefundType: z.enum(['ACCOUNT_CREDIT', 'BANK_REFUND']).default('ACCOUNT_CREDIT'),
+});
+
+const decisionSchema = z.object({
+  decision: z.enum(['approve', 'reject']),
+  reviewNotes: z.string().trim().max(1000).optional().default(''),
+  editedCustomerReply: z.string().trim().max(4000).optional(),
+});
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+router.use(requireAuth);
+
+router.get('/', async (req, res, next) => {
+  try {
+    const { status, search } = req.query;
+    const query = {};
+
+    if (status && status !== 'ALL') {
+      if (status === 'REJECTED_ALL') {
+        query.status = 'REJECTED';
+      } else if (status === 'APPROVED_ALL') {
+        query.status = { $in: ['AUTO_APPROVED', 'APPROVED_BY_HUMAN'] };
+      } else {
+        query.status = String(status);
+      }
+    }
+
+    if (search && String(search).trim()) {
+      const pattern = new RegExp(escapeRegex(String(search).trim()), 'i');
+      query.$or = [
+        { ticketId: pattern },
+        { accountId: pattern },
+        { claimText: pattern },
+        { 'aiAssessment.extractedService': pattern },
+      ];
+    }
+
+    const workflows = await TicketWorkflow.find(query)
+      .populate('submittedBy', 'name email role')
+      .populate('reviewedBy', 'name email role')
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const accountIds = Array.from(new Set(workflows.map((w) => w.accountId)));
+    const accounts = await Account.find({ accountId: { $in: accountIds } }).lean();
+    const accountMap = Object.fromEntries(accounts.map((a) => [a.accountId, a]));
+
+    const enriched = workflows.map((w) => ({
+      ...w,
+      account: accountMap[w.accountId] || null,
+    }));
+
+    res.json({ workflows: enriched });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:id', async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid workflow ID format.' });
+    }
+    const workflow = await TicketWorkflow.findById(req.params.id)
+      .populate('submittedBy', 'name email role')
+      .populate('reviewedBy', 'name email role')
+      .lean();
+
+    if (!workflow) {
+      return res.status(404).json({ error: 'Ticket workflow not found.' });
+    }
+
+    const [account, telemetryLogs] = await Promise.all([
+      Account.findOne({ accountId: workflow.accountId }).lean(),
+      TelemetryLog.find({ accountId: workflow.accountId }).sort({ incidentStart: -1 }).lean(),
+    ]);
+
+    return res.json({ workflow, account, telemetryLogs });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/', async (req, res, next) => {
+  try {
+    const parsed = createWorkflowSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid workflow payload.', details: parsed.error.flatten() });
+    }
+
+    const account = await Account.findOne({ accountId: parsed.data.accountId }).lean();
+    if (!account) {
+      return res.status(404).json({ error: `Account '${parsed.data.accountId}' not found.` });
+    }
+
+    const workflow = await runWorkflowPipeline({
+      submittedBy: req.user.id,
+      accountId: parsed.data.accountId,
+      claimText: parsed.data.claimText,
+      requestedRefundType: parsed.data.requestedRefundType,
+    });
+
+    const populated = await TicketWorkflow.findById(workflow._id)
+      .populate('submittedBy', 'name email role')
+      .lean();
+
+    return res.status(201).json({
+      workflow: {
+        ...populated,
+        account,
+      },
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/:id/decision', requireRole('manager', 'admin'), async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid workflow ID format.' });
+    }
+    const parsed = decisionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid decision payload.', details: parsed.error.flatten() });
+    }
+
+    const workflow = await TicketWorkflow.findById(req.params.id);
+    if (!workflow) {
+      return res.status(404).json({ error: 'Ticket workflow not found.' });
+    }
+
+    if (workflow.status !== 'PENDING_APPROVAL') {
+      return res.status(409).json({
+        error: `Workflow '${workflow.ticketId}' is '${workflow.status}' and not pending human approval.`,
+      });
+    }
+
+    const { decision, reviewNotes, editedCustomerReply } = parsed.data;
+    if (editedCustomerReply) {
+      workflow.aiAssessment.draftedCustomerReply = editedCustomerReply;
+    }
+
+    if (decision === 'approve') {
+      const creditAmount = Number(workflow.aiAssessment?.calculatedCredit || 0);
+      const ledgerResult = await applyBillingCredit(
+        workflow.accountId,
+        workflow.ticketId,
+        creditAmount
+      );
+
+      workflow.status = 'APPROVED_BY_HUMAN';
+      workflow.aiAssessment.decision = 'APPROVED_BY_HUMAN';
+      workflow.reviewedBy = req.user.id;
+      workflow.reviewNotes = reviewNotes || 'Approved by manager after human gate review.';
+      workflow.agentTrace.push({
+        step: workflow.agentTrace.length + 1,
+        phase: 'HUMAN_GATE',
+        toolName: 'applyBillingCredit',
+        input: {
+          decision: 'approve',
+          reviewer: req.user.email,
+          role: req.user.role,
+          creditAmount,
+          reviewNotes: workflow.reviewNotes,
+        },
+        output: {
+          status: 'APPROVED_BY_HUMAN',
+          ...ledgerResult,
+        },
+        timestamp: new Date(),
+      });
+    } else {
+      workflow.status = 'REJECTED';
+      workflow.aiAssessment.decision = 'REJECTED';
+      workflow.reviewedBy = req.user.id;
+      workflow.reviewNotes = reviewNotes || 'Rejected by manager: claim does not qualify under SLA policy.';
+      workflow.agentTrace.push({
+        step: workflow.agentTrace.length + 1,
+        phase: 'HUMAN_GATE',
+        toolName: 'humanApprovalDecision',
+        input: {
+          decision: 'reject',
+          reviewer: req.user.email,
+          role: req.user.role,
+          reviewNotes: workflow.reviewNotes,
+        },
+        output: {
+          status: 'REJECTED',
+          creditApplied: 0,
+        },
+        timestamp: new Date(),
+      });
+    }
+
+    await workflow.save();
+
+    const [updated, account] = await Promise.all([
+      TicketWorkflow.findById(workflow._id)
+        .populate('submittedBy', 'name email role')
+        .populate('reviewedBy', 'name email role')
+        .lean(),
+      Account.findOne({ accountId: workflow.accountId }).lean(),
+    ]);
+
+    return res.json({ workflow: { ...updated, account } });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+export default router;

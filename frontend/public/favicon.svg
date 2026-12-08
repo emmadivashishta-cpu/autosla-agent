@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="autosla-shield-grad" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6366F1" />
+      <stop offset="100%" stop-color="#06B6D4" />
+    </linearGradient>
+    <linearGradient id="autosla-shield-fill" x1="12" y1="10" x2="52" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#312E81" stop-opacity="0.7" />
+      <stop offset="100%" stop-color="#083344" stop-opacity="0.85" />
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded Hexagonal Shield -->
+  <path
+    d="M32 5C33.4 5 34.8 5.4 36 6.1L51.5 15.1C53.9 16.5 55.4 19.1 55.4 21.9V35.2C55.4 44.8 47.4 52.8 35.1 58.1C33.1 59 30.9 59 28.9 58.1C16.6 52.8 8.6 44.8 8.6 35.2V21.9C8.6 19.1 10.1 16.5 12.5 15.1L28 6.1C29.2 5.4 30.6 5 32 5Z"
+    fill="url(#autosla-shield-fill)"
+    stroke="url(#autosla-shield-grad)"
+    stroke-width="3.2"
+    stroke-linejoin="round"
+  />
+
+  <!-- Telemetry Pulse resolving into Checkmark -->
+  <path
+    d="M15 34H21.5L25 26L29.5 40L34 31L37.5 36.5L48 24.5"
+    stroke="#E0F2FE"
+    stroke-width="3.2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Live Emerald Status Dot -->
+  <circle cx="48" cy="14" r="5" fill="#10B981" stroke="#020617" stroke-width="2" />
+</svg>

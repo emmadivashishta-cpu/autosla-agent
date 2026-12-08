@@ -1,0 +1,356 @@
+import { useState, useEffect } from 'react';
+import {
+  X,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  Cpu,
+  Terminal,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Lock,
+  Loader2,
+} from 'lucide-react';
+import { StatusBadge, TierBadge, SentimentBadge, PhaseBadge } from './StatusBadge.jsx';
+import { formatINR } from '../utils/currency.js';
+
+const POLICY_RULES = [
+  { key: 'noVerifiedBreachForClaim', label: 'Telemetry Mismatch' },
+  { key: 'highValueCredit', label: 'Credit > ₹10,000' },
+  { key: 'bankRefundRequested', label: 'Bank Refund (NEFT)' },
+  { key: 'enterpriseOrChurnRisk', label: 'Enterprise / Churn Risk' },
+  { key: 'lowConfidence', label: 'Confidence < 0.85' },
+  { key: 'repeatClaimant', label: '2+ Claims (90d)' },
+];
+
+export default function AgentTraceDrawer({
+  workflow,
+  canApprove,
+  userRole,
+  onClose,
+  onDecision,
+  actionLoading,
+}) {
+  const [expandedSteps, setExpandedSteps] = useState({});
+  const [reviewNotes, setReviewNotes] = useState('');
+  const [replyDraft, setReplyDraft] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (workflow) {
+      setReplyDraft(workflow.aiAssessment?.draftedCustomerReply || '');
+      setReviewNotes('');
+      setExpandedSteps({});
+    }
+  }, [workflow]);
+
+  useEffect(() => {
+    if (!workflow) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [workflow, onClose]);
+
+  if (!workflow) return null;
+
+  const ai = workflow.aiAssessment || {};
+  const trace = workflow.agentTrace || [];
+  const telemetryStep = trace.find((s) => s.toolName === 'queryTelemetryAndAccount');
+  const slaStep = trace.find((s) => s.toolName === 'calculateSlaCredit');
+  const policyStep = trace.find((s) => s.toolName === 'evaluatePolicyGate');
+  const policyChecks = policyStep?.output?.checks || {};
+
+  const serviceFallbackTriggered = Boolean(telemetryStep?.output?.fallbackTriggered);
+  const confidencePct = Math.round((ai.confidenceScore ?? 0) * 100);
+
+  function toggleStep(stepNumber) {
+    setExpandedSteps((prev) => ({ ...prev, [stepNumber]: !prev[stepNumber] }));
+  }
+
+  async function handleCopyReply() {
+    try {
+      await navigator.clipboard.writeText(replyDraft);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard unavailable in insecure contexts
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs">
+      <div className="w-full max-w-2xl bg-slate-950 border-l border-slate-800 h-full flex flex-col shadow-2xl">
+        {/* Header */}
+        <div className="px-6 py-4 border-b border-slate-800 flex items-start justify-between gap-4 bg-slate-900/70">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-mono text-sm font-bold text-indigo-300">{workflow.ticketId}</span>
+              <StatusBadge status={workflow.status} />
+              {workflow.account?.tier && <TierBadge tier={workflow.account.tier} />}
+              <SentimentBadge sentiment={ai.sentiment} />
+            </div>
+            <p className="text-xs text-slate-400 mt-1">
+              {workflow.account?.companyName || workflow.accountId} ({workflow.accountId}) • Refund:{' '}
+              <strong className="text-slate-200">{workflow.requestedRefundType}</strong>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close trace drawer"
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-6 space-y-5">
+          {/* Customer Claim */}
+          <div className="rounded-lg bg-slate-900/70 border border-slate-800 p-4">
+            <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+              Customer Claim
+            </div>
+            <p className="text-sm text-slate-200 leading-relaxed">{workflow.claimText}</p>
+          </div>
+
+          {/* Confidence Meter & SLA Snapshot */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="rounded-lg bg-slate-900/70 border border-slate-800 p-4">
+              <div className="flex items-center justify-between text-xs mb-2">
+                <span className="font-semibold uppercase tracking-wider text-slate-400">
+                  AI Confidence Meter
+                </span>
+                <span className="font-bold text-white">{confidencePct}%</span>
+              </div>
+              <div className="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full rounded-full ${
+                    confidencePct >= 85 ? 'bg-emerald-500' : 'bg-amber-500'
+                  }`}
+                  style={{ width: `${confidencePct}%` }}
+                />
+              </div>
+              <div className="mt-2.5 flex items-center gap-2 flex-wrap text-[11px]">
+                <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono">
+                  {ai.modelUsed || 'gemini-3.1-flash-lite'}
+                </span>
+                {ai.fallbackTriggered && (
+                  <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                    Model Fallback Active
+                  </span>
+                )}
+                {serviceFallbackTriggered && (
+                  <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                    All-Services Fallback
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-lg bg-slate-900/70 border border-slate-800 p-4">
+              <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                Deterministic SLA Math (INR)
+              </div>
+              <div className="text-lg font-bold text-teal-300">
+                {formatINR(ai.calculatedCredit ?? 0, { minimumFractionDigits: 2 })}{' '}
+                <span className="text-xs font-normal text-slate-400">
+                  ({slaStep?.output?.creditPercent ?? 0}% of{' '}
+                  {formatINR(slaStep?.output?.monthlyFee ?? 0)})
+                </span>
+              </div>
+              <div className="mt-1 font-mono text-[11px] text-slate-300">
+                {slaStep?.output?.formula || 'No SLA calculation logged'}
+              </div>
+            </div>
+          </div>
+
+          {/* 6-Rule Policy & Risk Gate Matrix */}
+          <div className="rounded-lg bg-slate-900/70 border border-slate-800 p-4 space-y-3">
+            <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              6 Deterministic Policy & Risk Guardrails
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {POLICY_RULES.map((rule) => {
+                const triggered = Boolean(policyChecks[rule.key]);
+                return (
+                  <div
+                    key={rule.key}
+                    className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-xs font-medium ${
+                      triggered
+                        ? 'bg-rose-500/15 border-rose-500/30 text-rose-200'
+                        : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
+                    }`}
+                  >
+                    {triggered ? (
+                      <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    )}
+                    <span>{rule.label}</span>
+                  </div>
+                );
+              })}
+            </div>
+            {ai.escalationReasons?.length > 0 && (
+              <ul className="space-y-1 text-xs text-amber-200 list-disc list-inside pt-1">
+                {ai.escalationReasons.map((reason, idx) => (
+                  <li key={idx}>{reason}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* Synthesis & Drafted Customer Email */}
+          <div className="rounded-lg bg-slate-900/70 border border-slate-800 p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Cpu className="w-4 h-4 text-indigo-400" />
+                <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  AI Reasoning & Drafted Customer Email
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyReply}
+                className="inline-flex items-center gap-1 text-[11px] text-indigo-300 hover:text-indigo-200 cursor-pointer"
+              >
+                <Copy className="w-3 h-3" />
+                {copied ? 'Copied!' : 'Copy'}
+              </button>
+            </div>
+            <p className="text-xs text-slate-300">{ai.reasoningSummary}</p>
+            <textarea
+              rows={3}
+              value={replyDraft}
+              onChange={(e) => setReplyDraft(e.target.value)}
+              disabled={workflow.status !== 'PENDING_APPROVAL' || !canApprove}
+              className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-indigo-500 disabled:opacity-80"
+            />
+          </div>
+
+          {/* Interactive 6-Step Agent Trace Timeline */}
+          <div className="rounded-lg bg-slate-900/70 border border-slate-800 p-4">
+            <div className="flex items-center gap-2 mb-3">
+              <Terminal className="w-4 h-4 text-indigo-400" />
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Agent Execution Trace Timeline
+              </span>
+            </div>
+
+            <div className="space-y-2.5">
+              {trace.map((step) => {
+                const isExpanded = Boolean(expandedSteps[step.step]);
+                return (
+                  <div
+                    key={step.step}
+                    className="rounded-lg bg-slate-950 border border-slate-800 overflow-hidden"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleStep(step.step)}
+                      className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-900/60 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5 flex-wrap">
+                        <span className="w-6 h-6 rounded-full bg-slate-800 border border-slate-700 text-xs font-bold text-white flex items-center justify-center shrink-0">
+                          {step.step}
+                        </span>
+                        <PhaseBadge phase={step.phase} />
+                        <span className="font-mono text-xs text-indigo-300">{step.toolName}</span>
+                        {step.output?.fallbackTriggered && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                            Fallback
+                          </span>
+                        )}
+                      </div>
+                      {isExpanded ? (
+                        <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                      )}
+                    </button>
+
+                    {isExpanded && (
+                      <div className="px-3.5 pb-3 pt-2 border-t border-slate-800/80 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                        <div>
+                          <div className="text-slate-400 font-semibold mb-1">Input JSON</div>
+                          <pre className="p-2 rounded bg-slate-900 text-slate-300 overflow-x-auto max-h-56">
+                            {JSON.stringify(step.input, null, 2)}
+                          </pre>
+                        </div>
+                        <div>
+                          <div className="text-slate-400 font-semibold mb-1">Output JSON</div>
+                          <pre className="p-2 rounded bg-slate-900 text-slate-300 overflow-x-auto max-h-56">
+                            {JSON.stringify(step.output, null, 2)}
+                          </pre>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {workflow.reviewNotes && (
+            <div className="rounded-lg bg-slate-900 border border-slate-800 p-3 text-xs text-slate-300">
+              <strong className="text-white">
+                Human Review ({workflow.reviewedBy?.name || 'Manager'}):
+              </strong>{' '}
+              {workflow.reviewNotes}
+            </div>
+          )}
+        </div>
+
+        {/* Sticky Manager Approval Footer */}
+        {workflow.status === 'PENDING_APPROVAL' && (
+          <div className="p-4 border-t border-slate-800 bg-slate-900/95 space-y-3">
+            {canApprove ? (
+              <>
+                <input
+                  type="text"
+                  placeholder="Enter manager review notes (e.g. Verified Mumbai ap-south-1 SLA outage)..."
+                  value={reviewNotes}
+                  onChange={(e) => setReviewNotes(e.target.value)}
+                  className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                />
+                <div className="flex items-center justify-end gap-3">
+                  <button
+                    type="button"
+                    disabled={actionLoading}
+                    onClick={() => onDecision(workflow._id, 'reject', reviewNotes, replyDraft)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-rose-600/20 hover:bg-rose-600/30 text-rose-200 border border-rose-500/40 transition disabled:opacity-50 cursor-pointer"
+                  >
+                    {actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <XCircle className="w-4 h-4" />}
+                    Reject Claim
+                  </button>
+                  <button
+                    type="button"
+                    disabled={actionLoading}
+                    onClick={() => onDecision(workflow._id, 'approve', reviewNotes, replyDraft)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition disabled:opacity-50 cursor-pointer"
+                  >
+                    {actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                    Approve & Execute Credit
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center gap-2 text-xs text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2.5">
+                <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>
+                  Human Approval Gate locked for <strong className="capitalize">{userRole}</strong>. Use the{' '}
+                  <strong>Quick Role</strong> switcher in the navbar to switch to <strong>Manager</strong> or{' '}
+                  <strong>Admin</strong>.
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

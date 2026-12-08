@@ -1,0 +1,11 @@
+{
+  "project_name": "AutoSLA",
+  "mode": "yolo",
+  "granularity": "standard",
+  "runtime": "antigravity",
+  "free_tier_only": true,
+  "planning": {
+    "commit_docs": true,
+    "track_state": true
+  }
+}

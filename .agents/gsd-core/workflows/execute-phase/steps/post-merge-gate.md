@@ -1,0 +1,238 @@
+# Step: post_merge_gate
+
+Post-merge build & test gate. Runs after all worktrees in a wave are merged
+(parallel mode), or after the last plan completes (serial mode). Catches
+cross-plan integration failures that individual worktree self-checks cannot
+detect.
+
+**Step A — Build gate:**
+
+```bash
+_GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@therocketcode/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-.agents}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.agents/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}"; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @therocketcode/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @therocketcode/gsd-core - it is either a different package or an @therocketcode/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
+# Resolve build command: project config > Xcode > Makefile > language sniff
+BUILD_CMD=$(gsd_run query config-get workflow.build_command --default "" --raw 2>/dev/null || true)
+if [ -z "$BUILD_CMD" ]; then
+  XCODEPROJ=$(find . -maxdepth 2 -name "*.xcodeproj" -not -path "*/node_modules/*" 2>/dev/null | head -1)
+  if [ -n "$XCODEPROJ" ]; then
+    # Xcode project: get first scheme from xcodebuild -list -json
+    XCODE_SCHEME=$(xcodebuild -list -json -project "$XCODEPROJ" 2>/dev/null | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('project',{}).get('schemes',[None])[0] or '')" 2>/dev/null || true)
+    # #4784: a concrete simulator NAME is machine state, not project state — the
+    # hardcoded 'iPhone 16' can never match on machines whose simulators were
+    # never created. Resolve the first available iOS simulator (id= works for
+    # both build and test); with none available, skip the Xcode gates loudly
+    # instead of running commands that are guaranteed to fail. The sed takes the
+    # LAST ≥8-char hex/dash parenthetical WITHOUT a $ anchor: real simctl lines
+    # end in a (Shutdown)/(Booted) state suffix (often with trailing space), and
+    # the state word is never in the hex class, so the UDID is always the last
+    # in-class group even when the device name carries its own parentheses.
+    XCODE_SIM=$(xcrun simctl list devices available 2>/dev/null | sed -n 's/.*(\([A-F0-9-]\{8,\}\)).*/\1/p' | head -1)
+    if [ -z "$XCODE_SIM" ]; then
+      echo "⚠ No available iOS Simulator found — skipping the Xcode build gate. Set workflow.build_command to run it anyway."
+      BUILD_CMD=""
+      XCODEPROJ=""
+    else
+      XCODE_DEST="id=$XCODE_SIM"
+      # #4784 review F2: the command string is re-parsed by `bash -c`, so an
+      # apostrophe in a repo/scheme name would terminate the quote (unbalanced-
+      # quote failure; a crafted path shape reaches command injection). Escape
+      # for the single-quoted span at the only boundary GSD owns.
+      XCODEPROJ=$(printf '%s' "$XCODEPROJ" | sed "s/'/'\\\\''/g")
+      XCODE_SCHEME=$(printf '%s' "$XCODE_SCHEME" | sed "s/'/'\\\\''/g")
+    fi
+    if [ -n "$XCODEPROJ" ] && [ -n "$XCODE_SCHEME" ]; then
+      BUILD_CMD="xcodebuild build -project '$XCODEPROJ' -scheme '$XCODE_SCHEME' -destination '${XCODE_DEST}'"
+    elif [ -n "$XCODEPROJ" ]; then
+      BUILD_CMD="xcodebuild build -project '$XCODEPROJ' -destination '${XCODE_DEST}'"
+    fi
+  elif [ -f "Makefile" ] && grep -q "^build:" Makefile; then
+    BUILD_CMD="make build"
+  elif [ -f "Justfile" ] || [ -f "justfile" ]; then
+    BUILD_CMD="just build"
+  elif [ -f "Cargo.toml" ]; then
+    BUILD_CMD="cargo build"
+  elif [ -f "go.mod" ]; then
+    BUILD_CMD="go build ./..."
+  elif [ -f "pyproject.toml" ] || [ -f "requirements.txt" ]; then
+    BUILD_CMD="python -m py_compile $(find . -name '*.py' -not -path './.planning/*' -not -path './node_modules/*' | head -20 | tr '\n' ' ')"
+  elif [ -f "package.json" ] && grep -q '"build"' package.json; then
+    # #5346: the project's own package manager (packageManager field, then lockfile), npm if unresolved.
+    BUILD_CMD=$(gsd_run query resolve-package-manager build --cwd . 2>/dev/null || echo "npm run build")
+    [ -n "$BUILD_CMD" ] || BUILD_CMD="npm run build"
+    echo "⚠ Build command not configured — running this project's build script (${BUILD_CMD}). Set workflow.build_command to pin it."
+  else
+    BUILD_CMD=""
+    echo "⚠ No build command detected — skipping build gate"
+  fi
+fi
+# Run build with 5-minute timeout
+BUILD_EXIT=0
+if [ -n "$BUILD_CMD" ]; then
+  gsd_run run-with-timeout 300 -- bash -c "$BUILD_CMD" 2>&1
+  BUILD_EXIT=$?
+  if [ "${BUILD_EXIT}" -eq 0 ]; then
+    echo "✓ Post-merge build gate passed"
+  elif [ "${BUILD_EXIT}" -eq 124 ]; then
+    echo "⚠ Post-merge build gate timed out after 5 minutes"
+  else
+    echo "✗ Post-merge build gate failed (exit code ${BUILD_EXIT})"
+    # gsd-handoff:begin wave-failure-record
+    _GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "${TMPDIR:-/tmp}/gsd-$(pwd | cksum | cut -d' ' -f1)"; } )/gsd-handoff"; mkdir -p "$_GSD_HANDOFF"
+    printf '.\n' >> "$_GSD_HANDOFF/wave-failures"  # one line per failed gate; a variable would not survive the next block (#4915)
+    # gsd-handoff:end wave-failure-record
+  fi
+fi
+```
+
+**If `BUILD_EXIT` is 0 (pass):** `✓ Build gate passed` → proceed to Test gate.
+
+**If `BUILD_EXIT` is 124 (timeout):** Log warning, treat as non-blocking, continue to Test gate.
+
+**If `BUILD_EXIT` is non-zero (build failure):** The block above has already recorded the failure in the cumulative wave-failure handoff file (same semantics as test failures; step 5.8 reads it). Present failure output and offer "Fix now" or "Continue" options (same as step 5.8).
+
+**Step B — Test gate:**
+
+This block carries its **own** launcher preamble on purpose. Fenced blocks run in
+separate processes (#381 — `bin/gsd_run:3-8` states the premise), so Step A's
+`gsd_run` function does not exist here, and the two documented mitigations (the npm
+`bin` field, the `CLAUDE_ENV_FILE` PATH export) both miss on a `--claude --local`
+install in a runtime that leaves `CLAUDE_ENV_FILE` unset. Without it every call
+below returns 127 and a **green suite is reported as a failing test gate**, pointing
+the user at their own app (e2e-4 F1).
+
+```bash
+_GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@therocketcode/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-.agents}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.agents/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}"; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @therocketcode/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @therocketcode/gsd-core - it is either a different package or an @therocketcode/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
+# A launcher that did not resolve is NEVER a test result. Say so and stop: the
+# `2>/dev/null || <fallback>` guards below exist for missing CONFIG KEYS, and they
+# would otherwise swallow this failure class into a silent wrong answer.
+command -v gsd_run >/dev/null 2>&1 || { echo "✗ Post-merge test gate: gsd_run did not resolve — the suite was NOT run. This is an install/launcher failure, not a test failure. Fix the install (npx -y @therocketcode/gsd-core@latest --claude --local), then re-run the gate." >&2; exit 1; }
+# Resolve test command: project config > Xcode > Makefile > language sniff
+TEST_CMD=$(gsd_run query config-get workflow.test_command --default "" --raw 2>/dev/null || true)
+if [ -z "$TEST_CMD" ]; then
+  XCODEPROJ=$(find . -maxdepth 2 -name "*.xcodeproj" -not -path "*/node_modules/*" 2>/dev/null | head -1)
+  if [ -n "$XCODEPROJ" ]; then
+    # Xcode project: reuse scheme + simulator resolved above (or re-detect)
+    if [ -z "${XCODE_SCHEME:-}" ]; then
+      XCODE_SCHEME=$(xcodebuild -list -json -project "$XCODEPROJ" 2>/dev/null | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('project',{}).get('schemes',[None])[0] or '')" 2>/dev/null || true)
+    fi
+    # #4784: reuse the simulator resolved by the build gate; re-detect if this
+    # block runs in a fresh shell. No simulator → skip loudly, same as Step A.
+    if [ -z "${XCODE_SIM:-}" ]; then
+      XCODE_SIM=$(xcrun simctl list devices available 2>/dev/null | sed -n 's/.*(\([A-F0-9-]\{8,\}\)).*/\1/p' | head -1)
+    fi
+    if [ -z "$XCODE_SIM" ]; then
+      echo "⚠ No available iOS Simulator found — skipping the Xcode test gate. Set workflow.test_command to run it anyway."
+      TEST_CMD=""
+      XCODEPROJ=""
+    else
+      XCODE_DEST="id=$XCODE_SIM"
+      XCODEPROJ=$(printf '%s' "$XCODEPROJ" | sed "s/'/'\\\\''/g")
+      XCODE_SCHEME=$(printf '%s' "$XCODE_SCHEME" | sed "s/'/'\\\\''/g")
+    fi
+    if [ -n "$XCODEPROJ" ] && [ -n "$XCODE_SCHEME" ]; then
+      TEST_CMD="xcodebuild test -project '$XCODEPROJ' -scheme '$XCODE_SCHEME' -destination '${XCODE_DEST}'"
+    elif [ -n "$XCODEPROJ" ]; then
+      TEST_CMD="xcodebuild test -project '$XCODEPROJ' -destination '${XCODE_DEST}'"
+    fi
+  elif [ -f "Makefile" ] && grep -q "^test:" Makefile; then
+    TEST_CMD="make test"
+  elif [ -f "Justfile" ] || [ -f "justfile" ]; then
+    TEST_CMD="just test"
+  elif [ -f "package.json" ]; then
+    # #5346: same resolver as the build gate.
+    TEST_CMD=$(gsd_run query resolve-package-manager test --cwd . 2>/dev/null || echo "npm test")
+    [ -n "$TEST_CMD" ] || TEST_CMD="npm test"
+  elif [ -f "Cargo.toml" ]; then
+    TEST_CMD="cargo test"
+  elif [ -f "go.mod" ]; then
+    TEST_CMD="go test ./..."
+  elif [ -f "pyproject.toml" ] || [ -f "requirements.txt" ]; then
+    TEST_CMD="python -m pytest -x -q --tb=short 2>&1 || uv run python -m pytest -x -q --tb=short"
+  else
+    TEST_CMD="true"
+    echo "⚠ No test runner detected — skipping post-merge test gate"
+  fi
+fi
+# #1857: normalize to a one-shot form (defeat vitest/jest watch mode) via the
+# same shared normalize-test-command helper the regression gate uses, then bound
+# with the configured timeout so a watch-mode runner cannot hang the gate.
+TEST_CMD=$(gsd_run query normalize-test-command "$TEST_CMD" --cwd . 2>/dev/null || echo "$TEST_CMD")
+TEST_GATE_TIMEOUT=$(gsd_run query config-get workflow.test_gate_timeout --raw 2>/dev/null || echo "600")
+TEST_EXIT=0
+# Millisecond bracket via node (portable — `date +%s%3N` is GNU-only; a plain `date +%s`
+# has 1-second resolution, which renders every sub-second suite identical and blinds T2).
+# Minimum 1 ms: a run that executed the suite never records 0.
+SUITE_START_MS=$(node -e 'process.stdout.write(String(Date.now()))')
+gsd_run run-with-timeout "$TEST_GATE_TIMEOUT" -- bash -c "$TEST_CMD" 2>&1
+TEST_EXIT=$?
+SUITE_ELAPSED_MS=$(( $(node -e 'process.stdout.write(String(Date.now()))') - SUITE_START_MS ))
+[ "$SUITE_ELAPSED_MS" -lt 1 ] && SUITE_ELAPSED_MS=1
+# Cross-process handoff (#381, e2e-4 F2). `execute-phase.md`'s tracking-update step
+# (5.7) consumes ${TEST_EXIT} from a different fenced block in a different file — a
+# different SHELL. The variable does not survive, and an empty value used to fall
+# through to "post-merge tests failed (exit )", leaving a green wave's plans
+# in-progress. Record the result at a deterministic path so that step re-derives it
+# rather than reading absence as failure. 5.7 deletes this file after its wave steps.
+# Ensure GSD's ephemeral scratch is git-ignored BEFORE the file is written, so a
+# crash between here and the consume-and-delete in execute-phase.md 5.7
+# cannot orphan an untracked `.planning/.gsd-*` file that trips ship's clean-tree
+# preflight (greenfield F9). Idempotent; harmless when `.planning/` is itself
+# gitignored (commit_docs=No). `.gsd-*` scopes it to GSD's own scratch, never a
+# user artifact.
+if [ -d .planning ] && ! grep -qxF '.gsd-*' .planning/.gitignore 2>/dev/null; then
+  printf '.gsd-*\n' >> .planning/.gitignore 2>/dev/null || true
+fi
+printf '{"test_exit":%s,"suite_elapsed_ms":%s,"recorded_at":"%s"}\n' \
+  "$TEST_EXIT" "$SUITE_ELAPSED_MS" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  > .planning/.gsd-post-merge-gate.json 2>/dev/null || true
+if [ "${TEST_EXIT}" -eq 0 ]; then
+  echo "✓ Post-merge test gate passed — no cross-plan conflicts"
+elif [ "${TEST_EXIT}" -eq 124 ]; then
+  echo "⚠ POST-MERGE TEST GATE TIMED OUT after ${TEST_GATE_TIMEOUT}s — the runner did not exit, likely stuck in watch/dev mode (e.g. vitest without 'run'). Verify tests with a one-shot command (e.g. 'vitest run') or raise workflow.test_gate_timeout. For Xcode suites: xcodebuild collects a sysdiagnose into the .xcresult by default (~10 minutes on a passing suite) — add '-collect-test-diagnostics never' to the test command or raise workflow.test_gate_timeout."
+else
+  echo "✗ Post-merge test gate failed (exit code ${TEST_EXIT})"
+  # gsd-handoff:begin wave-failure-record
+  _GSD_HANDOFF="$( { git rev-parse --absolute-git-dir 2>/dev/null || echo "${TMPDIR:-/tmp}/gsd-$(pwd | cksum | cut -d' ' -f1)"; } )/gsd-handoff"; mkdir -p "$_GSD_HANDOFF"
+  printf '.\n' >> "$_GSD_HANDOFF/wave-failures"  # one line per failed gate; a variable would not survive the next block (#4915)
+  # gsd-handoff:end wave-failure-record
+fi
+```
+
+**If `TEST_EXIT` is 0 (pass):** `✓ Post-merge test gate: {N} tests passed — no cross-plan conflicts` → continue to orchestrator tracking update.
+
+**If `TEST_EXIT` is 124 (timeout):** The runner did not exit within the budget — surface the printed message clearly (watch/dev mode is the likely cause; #1857). Treated as non-blocking (a genuinely long suite may just need a larger `workflow.test_gate_timeout`), but it is NEVER silently ignored — the watch-mode cause is named so the user can fix it (one-shot command / `workflow.test_command` / larger timeout).
+
+**If `TEST_EXIT` is non-zero (test failure):** The block above has recorded the failure in the cumulative wave-failure handoff file, which tracks
+failures across waves (a shell counter cannot: every fenced block is its own shell, #4915). Subsequent waves should report:
+`⚠ Note: ${WAVE_FAILURE_COUNT} prior wave(s) had test failures` (`WAVE_FAILURE_COUNT` is read from the handoff file, as in step 5.8 of `execute-phase.md`)
+
+**Step C — Suite-metrics capture (suite health):**
+
+This gate is the only place in the loop that runs the project's *whole* suite, so it is
+where the measurement is taken. Record it into the `suite-metrics:` frontmatter block of
+each SUMMARY written for the plans completed in this wave (the orchestrator is already
+the single writer for post-merge artifacts — step 5.7). Schema and contract:
+`.agents/gsd-core/templates/summary.md` `<suite_metrics_guidance>`.
+
+| Field | Where it comes from |
+|---|---|
+| `test_count` | The count the runner itself printed in the output above (e.g. `# tests`, `N passed`, `ok N`). Read it; never grep the repo for test files. |
+| `wall_clock_ms` | `SUITE_ELAPSED_MS`, integer **milliseconds** from the real clock bracket, minimum **1** — a run that executed the suite never records `0`, and second-resolution rounding is exactly the blindness this field exists to avoid (two runs of one sub-second suite must be distinguishable). Never reformatted. |
+| `containers_started` | Testcontainers/docker lines in the same output (`Creating container`, `Container … started`) where visible, **else `—`**. `—` is an honest answer; `0` is a claim. |
+
+**ms/test is not recorded here** — `transition`'s `suite_health_compare` derives it from
+these two numbers so one value can never disagree with itself.
+
+**This reading is a `cold` run — the first execution of the newly-landed files.** A tune-up's
+Pass-4 re-measure, by contrast, always runs warm, so a gate reading compared against a warm
+baseline carries a cold-vs-warm penalty (measured at +73 % on an unchanged 0.5–2 s suite — both
+T2 legs, on zero code change). The gate does not double the suite to warm it up (that cost is
+real on a 10-minute suite); instead `transition`'s compare tolerates it — a first-fire T2 under
+~2 s is re-measured warm before a tune-up is scheduled (see `transition.md`'s cold-vs-warm rule).
+The number recorded here is honest as the cold reading it is.
+
+**When the gate did not actually measure a suite, record nothing.** No runner was
+detected (`TEST_CMD` fell through to `true`), or `TEST_EXIT` is `124` (the run timed out,
+so the bracket measures the budget rather than the suite) → **omit the block
+entirely**. An absent block means "not measured here" and the compare skips silently; an
+invented row silently moves a T1–T4 trigger. A failing suite (`TEST_EXIT` non-zero) still
+ran and still gets its metrics — a red suite has a wall clock like any other.
