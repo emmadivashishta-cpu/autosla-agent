@@ -27,8 +27,7 @@ export default function CreditLedgerTable({ ledgerEntries = [], loading = false 
               <th className="py-3 px-4 font-semibold">Ticket</th>
               <th className="py-3 px-4 font-semibold">Account</th>
               <th className="py-3 px-4 font-semibold">Settled Incidents</th>
-              <th className="py-3 px-4 font-semibold">Credit Amount (₹)</th>
-              <th className="py-3 px-4 font-semibold">Approval Mode</th>
+              <th className="py-3 px-4 font-semibold">Amount (₹)</th>
               <th className="py-3 px-4 font-semibold">Approved By</th>
               <th className="py-3 px-4 font-semibold text-right">Timestamp</th>
             </tr>
@@ -36,13 +35,13 @@ export default function CreditLedgerTable({ ledgerEntries = [], loading = false 
           <tbody className="divide-y divide-slate-800/80 text-xs">
             {loading ? (
               <tr>
-                <td colSpan={8} className="py-6 px-4">
+                <td colSpan={7} className="py-6 px-4">
                   <div className="h-4 w-full rounded bg-slate-800/60 animate-pulse" />
                 </td>
               </tr>
             ) : ledgerEntries.length === 0 ? (
               <tr>
-                <td colSpan={8} className="py-8 text-center text-slate-400">
+                <td colSpan={7} className="py-8 text-center text-slate-400">
                   No billing credits issued yet. Approved claims appear here as immutable ledger entries.
                 </td>
               </tr>
@@ -53,29 +52,26 @@ export default function CreditLedgerTable({ ledgerEntries = [], loading = false 
                     {entry.ledgerId}
                   </td>
                   <td className="py-3 px-4 font-mono text-indigo-300 whitespace-nowrap">
-                    {entry.ticketId}
+                    {entry.ticketNumber}
                   </td>
                   <td className="py-3 px-4 font-mono text-slate-200 whitespace-nowrap">
                     {entry.accountId}
                   </td>
                   <td className="py-3 px-4 text-slate-300 whitespace-nowrap">
-                    {entry.incidentIds?.length || 0} incident(s)
+                    {entry.telemetryLogIds?.length || 0} incident(s)
                   </td>
                   <td className="py-3 px-4 font-semibold text-white whitespace-nowrap">
-                    {formatINR(entry.creditAmount, { minimumFractionDigits: 2 })}
+                    {formatINR(entry.amountInr, { minimumFractionDigits: 2 })}
                   </td>
-                  <td className="py-3 px-4 whitespace-nowrap">
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-medium border ${
-                        entry.approvalMode === 'AUTO_APPROVED'
-                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                          : 'bg-teal-500/15 text-teal-300 border-teal-500/30'
-                      }`}
-                    >
-                      {entry.approvalMode === 'AUTO_APPROVED' ? 'Autonomous' : 'Human Approved'}
-                    </span>
+                  <td className="py-3 px-4 text-slate-300">
+                    {entry.approvedBy === 'AUTONOMOUS_AGENT' ? (
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                        AUTONOMOUS_AGENT
+                      </span>
+                    ) : (
+                      entry.approvedBy
+                    )}
                   </td>
-                  <td className="py-3 px-4 text-slate-300">{entry.approvedBy}</td>
                   <td className="py-3 px-4 text-right text-slate-400 whitespace-nowrap">
                     {new Date(entry.createdAt).toLocaleString('en-IN', {
                       dateStyle: 'short',

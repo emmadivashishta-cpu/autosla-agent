@@ -16,8 +16,8 @@ function formatInr(amount) {
 
 /**
  * Tool 1: queryTelemetryAndAccount(accountId, extractedService)
- * Queries MongoDB for Account and matching TelemetryLog.
- * Deduplicates settled incidents so only unsettled outages count toward new SLA credits.
+ * Separates matching telemetry logs into unsettled incidents (settled: false)
+ * and already-settled incidents (settled: true). Only sums downtime from unsettled logs.
  */
 export async function queryTelemetryAndAccount(accountId, extractedService) {
   const account = await Account.findOne({ accountId }).lean();
@@ -48,18 +48,21 @@ export async function queryTelemetryAndAccount(accountId, extractedService) {
   }
 
   const verifiedLogs = logs.filter((l) => l.verifiedOutage && l.downtimeMinutes > 0);
-  const unsettledLogs = verifiedLogs.filter((l) => !l.settled);
-  const settledLogs = verifiedLogs.filter((l) => Boolean(l.settled));
+  const unsettledIncidents = verifiedLogs.filter((l) => !l.settled);
+  const alreadySettledIncidents = verifiedLogs.filter((l) => Boolean(l.settled));
 
-  const totalDowntimeMinutes = unsettledLogs.reduce((sum, l) => sum + (l.downtimeMinutes || 0), 0);
-  const duplicateIncidentDetected = unsettledLogs.length === 0 && settledLogs.length > 0;
-  const alreadySettledIncidentRefs = settledLogs.map((l) => ({
-    incidentId: String(l._id),
-    service: l.service,
-    downtimeMinutes: l.downtimeMinutes,
-    settledTicketId: l.settledTicketId || 'PRIOR_TICKET',
-    settledLedgerId: l.settledLedgerId || null,
-  }));
+  const unsettledDowntimeMinutes = unsettledIncidents.reduce(
+    (sum, l) => sum + (l.downtimeMinutes || 0),
+    0
+  );
+
+  const duplicateIncidentRefs = Array.from(
+    new Set(
+      alreadySettledIncidents
+        .map((l) => l.creditedWorkflowId)
+        .filter(Boolean)
+    )
+  );
 
   const servicesChecked = logs.length
     ? Array.from(new Set(logs.map((l) => l.service)))
@@ -69,13 +72,14 @@ export async function queryTelemetryAndAccount(accountId, extractedService) {
     account,
     logs,
     verifiedLogs,
-    unsettledLogs,
-    settledLogs,
-    alreadySettledIncidentRefs,
-    duplicateIncidentDetected,
+    unsettledIncidents,
+    alreadySettledIncidents,
+    alreadySettledIds: alreadySettledIncidents.map((l) => String(l._id)),
+    duplicateIncidentRefs,
     servicesChecked,
-    totalDowntimeMinutes,
-    verifiedOutage: totalDowntimeMinutes > 0,
+    unsettledDowntimeMinutes,
+    totalDowntimeMinutes: unsettledDowntimeMinutes,
+    verifiedOutage: unsettledDowntimeMinutes > 0,
     fallbackTriggered,
     ...(fallbackTriggered ? { reason } : {}),
   };
@@ -123,7 +127,7 @@ export function calculateSlaCredit(monthlyFee, slaGuaranteePercent = 99.9, downt
 
 /**
  * Step 5: Deterministic Policy & Risk Gate
- * Escalates to PENDING_APPROVAL if ANY of the 7 rules trigger (including duplicate incident guard).
+ * Escalates to PENDING_APPROVAL if ANY of the 7 rules trigger (including DUPLICATE_INCIDENT_CLAIM).
  */
 export function evaluatePolicyGate({
   account,
@@ -142,10 +146,14 @@ export function evaluatePolicyGate({
     lowerClaim.includes('downtime') ||
     lowerClaim.includes('down');
 
-  const duplicateIncidentDetected = Boolean(
-    telemetry?.duplicateIncidentDetected && customerClaimsOutage
+  const alreadySettledCount = telemetry?.alreadySettledIncidents?.length || 0;
+  const unsettledDowntime = telemetry?.unsettledDowntimeMinutes ?? sla.downtimeMinutes;
+  const duplicateIncidentClaim = Boolean(
+    customerClaimsOutage && alreadySettledCount > 0 && unsettledDowntime === 0
   );
-  const noVerifiedBreachForClaim = customerClaimsOutage && !sla.slaBreached;
+
+  const noVerifiedBreachForClaim =
+    !duplicateIncidentClaim && customerClaimsOutage && !sla.slaBreached;
   const highValueCredit = sla.calculatedCredit > AUTONOMOUS_CREDIT_CAP_INR;
   const bankRefundRequested = requestedRefundType === 'BANK_REFUND';
   const enterpriseOrChurnRisk =
@@ -153,12 +161,10 @@ export function evaluatePolicyGate({
   const lowConfidence = Number(confidenceScore) < 0.85;
   const repeatClaimant = Number(account.recentClaimsCount90d || 0) >= 2;
 
-  if (duplicateIncidentDetected) {
-    const refs = telemetry.alreadySettledIncidentRefs || [];
-    const detail = refs
-      .map((r) => `${r.service} (${r.downtimeMinutes}m) already settled in ${r.settledTicketId}`)
-      .join('; ');
-    escalationReasons.push(`Duplicate incident guard (double-dip blocked): ${detail}`);
+  if (duplicateIncidentClaim) {
+    const refs = telemetry?.duplicateIncidentRefs || [];
+    const refLabel = refs.length > 0 ? refs.join(', ') : 'a prior ticket';
+    escalationReasons.push(`DUPLICATE_INCIDENT_CLAIM: Incident already credited in ${refLabel}`);
   }
   if (noVerifiedBreachForClaim) {
     escalationReasons.push(
@@ -190,7 +196,7 @@ export function evaluatePolicyGate({
     escalate: escalationReasons.length > 0,
     escalationReasons,
     checks: {
-      duplicateIncidentDetected,
+      duplicateIncidentClaim,
       noVerifiedBreachForClaim,
       highValueCredit,
       bankRefundRequested,
@@ -202,31 +208,70 @@ export function evaluatePolicyGate({
 }
 
 /**
- * Tool 3 (Irreversible Action): applyBillingCredit(accountId, ticketId, creditAmount, options)
- * Idempotently writes a CreditLedger entry, marks linked TelemetryLog incidents as settled,
- * and increments Account.accountCreditBalance + Account.recentClaimsCount90d.
+ * Tool 3 (Irreversible Action): applyBillingCredit(accountId, ticketNumber, amountInr, options)
+ * Atomically marks TelemetryLog documents settled, writes immutable CreditLedger (LDG-YYYY-XXXX),
+ * and increments Account.accountCreditBalance + recentClaimsCount90d.
+ * Rejects with 409 Conflict if underlying telemetry logs were already settled in the meantime.
  */
-export async function applyBillingCredit(accountId, ticketId, creditAmount, options = {}) {
-  const existingLedger = await CreditLedger.findOne({ ticketId }).lean();
+export async function applyBillingCredit(accountId, ticketNumber, amountInr, options = {}) {
+  const existingLedger = await CreditLedger.findOne({ ticketNumber }).lean();
   if (existingLedger) {
     const account = await Account.findOne({ accountId }).lean();
     return {
       applied: true,
       idempotentHit: true,
-      currency: existingLedger.currency,
       ledgerId: existingLedger.ledgerId,
-      ticketId,
+      ticketNumber,
       accountId,
-      creditAmount: existingLedger.creditAmount,
-      settledIncidentCount: existingLedger.incidentIds?.length || 0,
+      amountInr: existingLedger.amountInr,
+      settledIncidentCount: existingLedger.telemetryLogIds?.length || 0,
       newAccountCreditBalance: account?.accountCreditBalance ?? 0,
       newRecentClaimsCount90d: account?.recentClaimsCount90d ?? 0,
     };
   }
 
-  const amount = Math.max(0, Number(Number(creditAmount || 0).toFixed(2)));
-  const incidentIds = Array.isArray(options.incidentIds) ? options.incidentIds : [];
-  const ledgerId = `LED-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
+  const telemetryLogIds = Array.isArray(options.telemetryLogIds) ? options.telemetryLogIds : [];
+
+  if (telemetryLogIds.length > 0) {
+    const alreadySettled = await TelemetryLog.find({
+      _id: { $in: telemetryLogIds },
+      settled: true,
+    }).lean();
+
+    if (alreadySettled.length > 0) {
+      const priorRefs = Array.from(
+        new Set(alreadySettled.map((l) => l.creditedWorkflowId).filter(Boolean))
+      );
+      const err = new Error(
+        `Incident already settled in ${priorRefs.join(', ') || 'another ticket'}; duplicate credit blocked.`
+      );
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const claimRes = await TelemetryLog.updateMany(
+      { _id: { $in: telemetryLogIds }, settled: { $ne: true } },
+      {
+        $set: {
+          settled: true,
+          settledAt: new Date(),
+          creditedWorkflowId: ticketNumber,
+        },
+      }
+    );
+
+    if (claimRes.modifiedCount !== telemetryLogIds.length) {
+      const err = new Error(
+        'One or more underlying telemetry incidents were settled concurrently by another workflow.'
+      );
+      err.statusCode = 409;
+      throw err;
+    }
+  }
+
+  const amount = Math.max(0, Number(Number(amountInr || 0).toFixed(2)));
+  const ledgerId = `LDG-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+  const approvedBy = options.approvedBy || 'AUTONOMOUS_AGENT';
 
   const updatedAccount = await Account.findOneAndUpdate(
     { accountId },
@@ -245,42 +290,22 @@ export async function applyBillingCredit(accountId, ticketId, creditAmount, opti
 
   await CreditLedger.create({
     ledgerId,
-    ticketId,
-    workflowRef: options.workflowRef || null,
     accountId,
-    incidentIds,
-    creditAmount: amount,
-    currency: 'INR',
-    refundType: options.refundType || 'ACCOUNT_CREDIT',
-    approvalMode: options.approvalMode || 'AUTO_APPROVED',
-    approvedBy: options.approvedBy || 'AutoSLA Autonomous Agent',
+    ticketNumber,
+    telemetryLogIds,
+    amountInr: amount,
+    approvedBy,
   });
-
-  let settledIncidentCount = 0;
-  if (incidentIds.length > 0) {
-    const settleRes = await TelemetryLog.updateMany(
-      { _id: { $in: incidentIds }, settled: { $ne: true } },
-      {
-        $set: {
-          settled: true,
-          settledTicketId: ticketId,
-          settledLedgerId: ledgerId,
-          settledAt: new Date(),
-        },
-      }
-    );
-    settledIncidentCount = settleRes.modifiedCount || 0;
-  }
 
   return {
     applied: true,
     idempotentHit: false,
-    currency: 'INR',
     ledgerId,
-    ticketId,
+    ticketNumber,
     accountId,
-    creditAmount: amount,
-    settledIncidentCount,
+    amountInr: amount,
+    settledIncidentCount: telemetryLogIds.length,
+    approvedBy,
     newAccountCreditBalance: updatedAccount.accountCreditBalance,
     newRecentClaimsCount90d: updatedAccount.recentClaimsCount90d,
   };

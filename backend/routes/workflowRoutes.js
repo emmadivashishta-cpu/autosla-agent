@@ -92,7 +92,7 @@ router.get('/:id', async (req, res, next) => {
     const [account, telemetryLogs, ledgerEntry] = await Promise.all([
       Account.findOne({ accountId: workflow.accountId }).lean(),
       TelemetryLog.find({ accountId: workflow.accountId }).sort({ incidentStart: -1 }).lean(),
-      CreditLedger.findOne({ ticketId: workflow.ticketId }).lean(),
+      CreditLedger.findOne({ ticketNumber: workflow.ticketId }).lean(),
     ]);
 
     return res.json({ workflow, account, telemetryLogs, ledgerEntry });
@@ -168,11 +168,8 @@ router.post('/:id/decision', requireRole('manager', 'admin'), async (req, res, n
         workflow.ticketId,
         creditAmount,
         {
-          workflowRef: workflow._id,
-          incidentIds: workflow.linkedIncidentIds || [],
-          refundType: workflow.requestedRefundType,
-          approvalMode: 'APPROVED_BY_HUMAN',
-          approvedBy: `${req.user.name} (${req.user.email})`,
+          telemetryLogIds: workflow.linkedIncidentIds || [],
+          approvedBy: req.user.email,
         }
       );
 

@@ -224,7 +224,7 @@ test('Auth validation enforces strict email format and password rules', () => {
   );
 });
 
-test('evaluatePolicyGate: blocks duplicate incident claims (double-dip prevention)', () => {
+test('evaluatePolicyGate: blocks duplicate incident claims (DUPLICATE_INCIDENT_CLAIM)', () => {
   const gate = evaluatePolicyGate({
     account: { tier: 'STANDARD', recentClaimsCount90d: 1 },
     sla: { slaBreached: false, downtimeMinutes: 0, allowedDowntime: 43.2, calculatedCredit: 0 },
@@ -233,20 +233,26 @@ test('evaluatePolicyGate: blocks duplicate incident claims (double-dip preventio
     requestedRefundType: 'ACCOUNT_CREDIT',
     claimText: 'Our API-Gateway was down earlier, requesting credit again.',
     telemetry: {
-      duplicateIncidentDetected: true,
-      alreadySettledIncidentRefs: [
+      unsettledDowntimeMinutes: 0,
+      alreadySettledIncidents: [
         {
-          incidentId: 'inc1',
+          _id: 'inc1',
           service: 'API-Gateway',
           downtimeMinutes: 65,
-          settledTicketId: 'TKT-1001',
-          settledLedgerId: 'LED-2026-12345',
+          settled: true,
+          creditedWorkflowId: 'TKT-1001',
         },
       ],
+      duplicateIncidentRefs: ['TKT-1001'],
     },
   });
 
   assert.equal(gate.escalate, true);
-  assert.equal(gate.checks.duplicateIncidentDetected, true);
-  assert.ok(gate.escalationReasons.some((r) => r.includes('Duplicate incident guard') && r.includes('TKT-1001')));
+  assert.equal(gate.checks.duplicateIncidentClaim, true);
+  assert.equal(gate.checks.noVerifiedBreachForClaim, false);
+  assert.ok(
+    gate.escalationReasons.some(
+      (r) => r.includes('DUPLICATE_INCIDENT_CLAIM') && r.includes('TKT-1001')
+    )
+  );
 });

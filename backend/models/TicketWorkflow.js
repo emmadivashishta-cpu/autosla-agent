@@ -44,7 +44,7 @@ const ticketWorkflowSchema = new mongoose.Schema(
       draftedCustomerReply: { type: String, default: '' },
       modelUsed: { type: String, default: 'gemini-3.1-flash-lite' },
       fallbackTriggered: { type: Boolean, default: false },
-      duplicateIncidentDetected: { type: Boolean, default: false },
+      duplicateIncidentClaim: { type: Boolean, default: false },
     },
     status: {
       type: String,
@@ -63,16 +63,7 @@ const ticketWorkflowSchema = new mongoose.Schema(
     reviewNotes: { type: String, default: '' },
     ledgerId: { type: String, default: null },
     linkedIncidentIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'TelemetryLog' }],
-    alreadySettledIncidentRefs: [
-      {
-        incidentId: { type: String },
-        service: { type: String },
-        downtimeMinutes: { type: Number },
-        settledTicketId: { type: String },
-        settledLedgerId: { type: String },
-        _id: false,
-      },
-    ],
+    duplicateIncidentRefs: { type: [String], default: [] },
     agentTrace: [traceStepSchema],
   },
   { timestamps: true }

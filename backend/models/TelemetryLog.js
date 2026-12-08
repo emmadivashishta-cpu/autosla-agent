@@ -10,9 +10,8 @@ const telemetryLogSchema = new mongoose.Schema(
     verifiedOutage: { type: Boolean, required: true, default: false },
     rootCause: { type: String, required: true, trim: true },
     settled: { type: Boolean, default: false, index: true },
-    settledTicketId: { type: String, default: null },
-    settledLedgerId: { type: String, default: null },
     settledAt: { type: Date, default: null },
+    creditedWorkflowId: { type: String, default: null },
   },
   { timestamps: true }
 );

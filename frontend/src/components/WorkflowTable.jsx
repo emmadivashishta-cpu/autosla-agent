@@ -176,10 +176,10 @@ export default function WorkflowTable({
                       </div>
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap">
-                      {ai.duplicateIncidentDetected ? (
-                        <span className="inline-flex items-center gap-1 text-xs text-rose-300">
-                          <ShieldAlert className="w-3.5 h-3.5" />
-                          Double-Dip ({escalationCount})
+                      {ai.duplicateIncidentClaim ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                          <ShieldAlert className="w-3 h-3" />
+                          Duplicate Blocked
                         </span>
                       ) : escalationCount > 0 ? (
                         <span className="inline-flex items-center gap-1 text-xs text-amber-300">

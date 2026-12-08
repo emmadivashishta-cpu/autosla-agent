@@ -40,11 +40,17 @@ export async function ensureAuthSeedUsers() {
 
 export async function seedDatabase({ force = false } = {}) {
   await ensureAuthSeedUsers();
+  // Drop legacy ticketId_1 index if present from earlier CreditLedger schema
+  await CreditLedger.collection.dropIndex('ticketId_1').catch(() => {});
 
   if (force) {
     await Promise.all([
       CreditLedger.deleteMany({}),
       TicketWorkflow.deleteMany({}),
+      TelemetryLog.updateMany(
+        {},
+        { $set: { settled: false, settledAt: null, creditedWorkflowId: null } }
+      ),
       TelemetryLog.deleteMany({}),
       Account.deleteMany({}),
     ]);

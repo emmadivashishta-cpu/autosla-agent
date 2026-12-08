@@ -17,7 +17,7 @@ import { StatusBadge, TierBadge, SentimentBadge, PhaseBadge } from './StatusBadg
 import { formatINR } from '../utils/currency.js';
 
 const POLICY_RULES = [
-  { key: 'duplicateIncidentDetected', label: 'Duplicate Incident' },
+  { key: 'duplicateIncidentClaim', label: 'Duplicate Incident' },
   { key: 'noVerifiedBreachForClaim', label: 'Telemetry Mismatch' },
   { key: 'highValueCredit', label: 'Credit > ₹10,000' },
   { key: 'bankRefundRequested', label: 'Bank Refund (NEFT)' },
@@ -216,8 +216,8 @@ export default function AgentTraceDrawer({
                 </span>
               </div>
               {workflow.ledgerId ? (
-                <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                  Ledger: {workflow.ledgerId}
+                <span className="font-mono text-[11px] px-2.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                  Ledger ID: {workflow.ledgerId}
                 </span>
               ) : (
                 <span className="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300">
@@ -226,20 +226,19 @@ export default function AgentTraceDrawer({
               )}
             </div>
 
-            {workflow.alreadySettledIncidentRefs?.length > 0 && (
-              <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-3 space-y-1.5">
-                <div className="text-xs font-semibold text-amber-300">
-                  Previously Settled Outages Excluded (Double-Dip Prevention)
+            {(ai.duplicateIncidentClaim || workflow.duplicateIncidentRefs?.length > 0) && (
+              <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 p-3 space-y-1">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-300">
+                  <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                  Duplicate Claim Blocked
                 </div>
-                <ul className="space-y-1 text-xs text-amber-100/90">
-                  {workflow.alreadySettledIncidentRefs.map((ref, idx) => (
-                    <li key={idx} className="font-mono text-[11px]">
-                      • {ref.service} ({ref.downtimeMinutes}m) → already credited in{' '}
-                      <strong>{ref.settledTicketId}</strong>
-                      {ref.settledLedgerId ? ` (${ref.settledLedgerId})` : ''}
-                    </li>
-                  ))}
-                </ul>
+                <p className="text-xs text-rose-100/90">
+                  Already credited in{' '}
+                  <strong className="font-mono">
+                    {workflow.duplicateIncidentRefs?.join(', ') || 'a prior ticket'}
+                  </strong>
+                  . Unsettled downtime excluded to prevent double-dipping.
+                </p>
               </div>
             )}
 
